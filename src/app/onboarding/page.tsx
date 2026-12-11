@@ -813,12 +813,12 @@ function TestingView({ photos, iterationCount, onAddPhoto, onRate, onDeploy, onA
                   {photo.status === 'done' && photo.result && (
                     <p className="text-xs muted" style={{ marginTop: '0.15rem' }}>
                       Puntaje:{' '}
-                      <span style={{ color: photo.result.passed ? 'var(--accent-green)' : 'var(--accent-red)', fontWeight: 600 }}>
-                        {Math.round(photo.result.globalScore)}%
+                      <span style={{ color: photo.result.passed ? 'var(--accent-green)' : photo.result.outcome === 'inconclusive' ? 'var(--accent-blue)' : 'var(--accent-red)', fontWeight: 600 }}>
+                        {photo.result.globalScore === null ? 'sin evidencia' : `${Math.round(photo.result.globalScore)}%`}
                       </span>
                       {' \u00b7 '}
-                      <span style={{ color: photo.result.passed ? 'var(--accent-green)' : 'var(--accent-red)', fontWeight: 600 }}>
-                        {photo.result.passed ? 'Aprobado' : 'Reprobado'}
+                      <span style={{ color: photo.result.passed ? 'var(--accent-green)' : photo.result.outcome === 'inconclusive' ? 'var(--accent-blue)' : 'var(--accent-red)', fontWeight: 600 }}>
+                        {photo.result.outcome === 'inconclusive' ? 'Repetir foto' : photo.result.passed ? 'Aprobado' : 'Reprobado'}
                       </span>
                     </p>
                   )}
@@ -868,13 +868,25 @@ function TestingView({ photos, iterationCount, onAddPhoto, onRate, onDeploy, onA
                   {/* Summary */}
                   <p className="text-sm">{photo.result.summary}</p>
 
+                  {/* Retake reasons: criteria the photo could not show */}
+                  {photo.result.retakeRequired && photo.result.retakeReasons.length > 0 && (
+                    <div className="text-xs" style={{ color: 'var(--accent-blue)' }}>
+                      <p style={{ fontWeight: 600, marginBottom: '0.15rem' }}>Hay que repetir la foto:</p>
+                      <ul style={{ margin: 0, paddingLeft: '1rem' }}>
+                        {photo.result.retakeReasons.map((reason, i) => (
+                          <li key={i}>{reason}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
                   {/* Area scores */}
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
                     {photo.result.areas.map(area => (
                       <div key={area.areaId} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.75rem' }}>
                         <span className="muted">{area.areaName}</span>
-                        <span style={{ color: area.passed ? 'var(--accent-green)' : 'var(--accent-red)', fontWeight: 600 }}>
-                          {Math.round(area.score)}%
+                        <span style={{ color: area.passed ? 'var(--accent-green)' : area.status === 'inconclusive' ? 'var(--accent-blue)' : 'var(--accent-red)', fontWeight: 600 }}>
+                          {area.score === null ? 'sin evidencia' : `${Math.round(area.score)}%`}
                         </span>
                       </div>
                     ))}

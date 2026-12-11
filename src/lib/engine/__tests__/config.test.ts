@@ -165,3 +165,71 @@ describe('clientConfigSchema', () => {
     expect(result.success).toBe(false);
   });
 });
+
+// ─── Three-state criteria: new optional config fields ────────────────────────
+
+describe('clientConfigSchema — minCoverage y reglas de "no se ve"', () => {
+  it('accepts a config without minCoverage (configs saved before the change)', () => {
+    const config = { ...QSR_DEFAULT_CONFIG } as ClientConfig;
+    delete (config as { minCoverage?: number }).minCoverage;
+    expect(clientConfigSchema.safeParse(config).success).toBe(true);
+  });
+
+  it('accepts minCoverage within 0-1', () => {
+    const config: ClientConfig = { ...QSR_DEFAULT_CONFIG, minCoverage: 0.7 };
+    expect(clientConfigSchema.safeParse(config).success).toBe(true);
+  });
+
+  it('rejects minCoverage above 1', () => {
+    const config: ClientConfig = { ...QSR_DEFAULT_CONFIG, minCoverage: 1.5 };
+    expect(clientConfigSchema.safeParse(config).success).toBe(false);
+  });
+
+  it('accepts a critical_criterion_not_visible escalation rule', () => {
+    const config: ClientConfig = {
+      ...QSR_DEFAULT_CONFIG,
+      escalationRules: [
+        {
+          id: 'retake-critical',
+          trigger: { type: 'critical_criterion_not_visible' },
+          severity: 'medium',
+          action: 'flag',
+          description: 'Criterio crítico fuera de cuadro: pedir foto nueva.',
+        },
+      ],
+    };
+    expect(clientConfigSchema.safeParse(config).success).toBe(true);
+  });
+
+  it('accepts critical_criterion_not_visible scoped by area', () => {
+    const config: ClientConfig = {
+      ...QSR_DEFAULT_CONFIG,
+      escalationRules: [
+        {
+          id: 'retake-area',
+          trigger: { type: 'critical_criterion_not_visible', areaId: 'condition' },
+          severity: 'low',
+          action: 'flag',
+          description: 'Repetir foto del área de condición.',
+        },
+      ],
+    };
+    expect(clientConfigSchema.safeParse(config).success).toBe(true);
+  });
+
+  it('rejects an unknown escalation trigger type', () => {
+    const config = {
+      ...QSR_DEFAULT_CONFIG,
+      escalationRules: [
+        {
+          id: 'bad',
+          trigger: { type: 'criterion_invisible_forever' },
+          severity: 'low',
+          action: 'flag',
+          description: 'x',
+        },
+      ],
+    };
+    expect(clientConfigSchema.safeParse(config).success).toBe(false);
+  });
+});

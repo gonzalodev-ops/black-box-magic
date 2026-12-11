@@ -24,6 +24,8 @@ function makeCriterionResult(overrides: Partial<CriterionResult> = {}): Criterio
     normalizedScore: 100,
     critical: false,
     failed: false,
+    status: 'pass',
+    scored: true,
     ...overrides,
   };
 }
@@ -38,6 +40,9 @@ function makeAreaResult(
     score: 100,
     weight: 1,
     passed: true,
+    status: 'passed',
+    coverage: 100,
+    retakeRequired: false,
     criteria,
     ...overrides,
   };
@@ -51,6 +56,10 @@ function makeResult(
     areas,
     globalScore,
     passed: true,
+    outcome: 'passed',
+    coverage: 100,
+    retakeRequired: false,
+    retakeReasons: [],
     globalScoringMethod: 'weighted',
     escalations: [],
     summary: 'ok',
@@ -240,5 +249,84 @@ describe('evaluateEscalation', () => {
       const events = evaluateEscalation(result, []);
       expect(events).toHaveLength(0);
     });
+  });
+});
+
+// ─── Three-state criteria (pass / fail / not_visible) ────────────────────────
+
+describe('evaluateEscalation — criterios no visibles', () => {
+  const notVisibleCritical = makeCriterionResult({
+    criterionId: 'c-not-visible',
+    criterionName: 'Extintor visible',
+    critical: true,
+    status: 'not_visible',
+    scored: false,
+    rawValue: null,
+    normalizedScore: null,
+  });
+
+  it('critical_criterion_failed does NOT fire for a not_visible critical criterion', () => {
+    const result = makeResult([makeAreaResult([notVisibleCritical])]);
+    const rules = [makeRule({ type: 'critical_criterion_failed' })];
+    expect(evaluateEscalation(result, rules)).toHaveLength(0);
+  });
+
+  it('critical_criterion_not_visible fires for a not_visible critical criterion', () => {
+    const result = makeResult([makeAreaResult([notVisibleCritical])]);
+    const rules = [makeRule({ type: 'critical_criterion_not_visible' })];
+    const events = evaluateEscalation(result, rules);
+    expect(events).toHaveLength(1);
+    expect(events[0].ruleId).toBe('rule1');
+    expect(events[0].trigger).toContain('no se ve');
+    expect(events[0].trigger).toContain('Extintor visible');
+  });
+
+  it('critical_criterion_not_visible respects the criterionId filter', () => {
+    const result = makeResult([makeAreaResult([notVisibleCritical])]);
+    const rules = [
+      makeRule({ type: 'critical_criterion_not_visible', criterionId: 'otro-criterio' }),
+    ];
+    expect(evaluateEscalation(result, rules)).toHaveLength(0);
+  });
+
+  it('critical_criterion_not_visible respects the areaId filter', () => {
+    const result = makeResult([makeAreaResult([notVisibleCritical], { areaId: 'area1' })]);
+    const rules = [makeRule({ type: 'critical_criterion_not_visible', areaId: 'area-otra' })];
+    expect(evaluateEscalation(result, rules)).toHaveLength(0);
+  });
+
+  it('critical_criterion_not_visible does not fire when the criterion was visible', () => {
+    const visible = makeCriterionResult({ criterionId: 'c-not-visible', critical: true });
+    const result = makeResult([makeAreaResult([visible])]);
+    const rules = [makeRule({ type: 'critical_criterion_not_visible' })];
+    expect(evaluateEscalation(result, rules)).toHaveLength(0);
+  });
+
+  it('count_below does not fire when the count is not visible (null, not 0)', () => {
+    const countCriterion = makeCriterionResult({
+      criterionId: 'c-count',
+      type: 'count',
+      rawValue: null,
+      normalizedScore: null,
+      status: 'not_visible',
+      scored: false,
+    });
+    const result = makeResult([makeAreaResult([countCriterion])]);
+    const rules = [makeRule({ type: 'count_below', criterionId: 'c-count', threshold: 3 })];
+    expect(evaluateEscalation(result, rules)).toHaveLength(0);
+  });
+
+  it('count_above does not fire when the count is not visible (null, not 0)', () => {
+    const countCriterion = makeCriterionResult({
+      criterionId: 'c-count',
+      type: 'count',
+      rawValue: null,
+      normalizedScore: null,
+      status: 'not_visible',
+      scored: false,
+    });
+    const result = makeResult([makeAreaResult([countCriterion])]);
+    const rules = [makeRule({ type: 'count_above', criterionId: 'c-count', threshold: 0 })];
+    expect(evaluateEscalation(result, rules)).toHaveLength(0);
   });
 });

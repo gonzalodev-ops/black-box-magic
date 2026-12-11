@@ -55,7 +55,7 @@ export function evaluateEscalation(
 
     switch (trigger.type) {
       case 'global_score_below': {
-        if (result.globalScore < trigger.threshold) {
+        if (result.globalScore !== null && result.globalScore < trigger.threshold) {
           events.push({
             ruleId: rule.id,
             trigger: `Score global (${result.globalScore}) por debajo del umbral (${trigger.threshold})`,
@@ -69,7 +69,7 @@ export function evaluateEscalation(
 
       case 'area_score_below': {
         const area = result.areas.find((a) => a.areaId === trigger.areaId);
-        if (area && area.score < trigger.threshold) {
+        if (area && area.score !== null && area.score < trigger.threshold) {
           events.push({
             ruleId: rule.id,
             trigger: `Score del área "${area.areaName}" (${area.score}) por debajo del umbral (${trigger.threshold})`,
@@ -115,6 +115,35 @@ export function evaluateEscalation(
         break;
       }
 
+      case 'critical_criterion_not_visible': {
+        // Not a failure: the photo could not show a critical criterion.
+        // Reported as a retake request, with the rule's own severity/action.
+        const candidateAreas = trigger.areaId
+          ? result.areas.filter((a) => a.areaId === trigger.areaId)
+          : result.areas;
+
+        for (const area of candidateAreas) {
+          const notVisible = area.criteria.find(
+            (c) =>
+              c.critical &&
+              c.status === 'not_visible' &&
+              (trigger.criterionId === undefined || c.criterionId === trigger.criterionId),
+          );
+
+          if (notVisible) {
+            events.push({
+              ruleId: rule.id,
+              trigger: `Criterio crítico "${notVisible.criterionName}" no se ve en la foto (área "${area.areaName}") — repetir foto`,
+              severity: rule.severity,
+              action: rule.action,
+              reason: rule.description,
+            });
+            break; // one event per rule
+          }
+        }
+        break;
+      }
+
       case 'any_criterion_failed_in_area': {
         const area = result.areas.find((a) => a.areaId === trigger.areaId);
         if (area) {
@@ -134,8 +163,8 @@ export function evaluateEscalation(
 
       case 'count_below': {
         const criterion = findCriterionById(result, trigger.criterionId);
-        if (criterion && criterion.type === 'count') {
-          const value = criterion.rawValue as number;
+        if (criterion && criterion.type === 'count' && typeof criterion.rawValue === 'number') {
+          const value = criterion.rawValue;
           if (value < trigger.threshold) {
             events.push({
               ruleId: rule.id,
@@ -151,8 +180,8 @@ export function evaluateEscalation(
 
       case 'count_above': {
         const criterion = findCriterionById(result, trigger.criterionId);
-        if (criterion && criterion.type === 'count') {
-          const value = criterion.rawValue as number;
+        if (criterion && criterion.type === 'count' && typeof criterion.rawValue === 'number') {
+          const value = criterion.rawValue;
           if (value > trigger.threshold) {
             events.push({
               ruleId: rule.id,

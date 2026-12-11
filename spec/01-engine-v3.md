@@ -1179,6 +1179,82 @@ CREATE UNIQUE INDEX idx_one_active_per_client
 
 ---
 
+## Estados por criterio: pass / fail / not_visible
+
+**Añadido:** 2026-12-11. Cambia el contrato de salida del motor v3 (no la forma de las configuraciones).
+
+Hasta ahora cada criterio era binario en la práctica: cumplía o no cumplía. Una foto mala
+(objeto fuera de cuadro, tapado, borroso) se registraba como incumplimiento del punto de venta,
+que es un error de medición: castiga al auditado por el trabajo del fotógrafo.
+
+Cada criterio tiene ahora tres estados:
+
+| Estado | Significado | ¿Puntúa? |
+|--------|-------------|----------|
+| `pass` | La foto muestra evidencia de que se cumple | Sí, con el valor del criterio |
+| `fail` | La foto muestra evidencia de que no se cumple | Sí, con el valor del criterio |
+| `not_visible` | La foto no permite juzgar el criterio | No |
+
+`not_visible` se emite cuando el criterio está fuera de cuadro, tapado, borroso, muy lejos,
+oscuro, recortado o de espaldas. **No se adivina**: ante falta de evidencia el estado es
+`not_visible`, nunca `fail`.
+
+### Cómo puntúa `not_visible`
+
+1. **No cuenta como falla ni como cumplimiento.** El criterio sale del numerador y del
+   denominador del promedio del área: el área se renormaliza sobre los criterios que sí se
+   vieron. Con tres criterios de peso igual y uno no visible, el área puntúa sobre los dos
+   restantes, no sobre 2/3.
+2. **El criterio se reporta con `normalizedScore: null`**, no con 0. `null` es "no hay
+   evidencia"; 0 es "incumple". `CriterionResult.status` y `CriterionResult.scored` dicen cuál
+   es el caso, y `rawValue` va en `null`.
+3. **La cobertura se mide y se reporta.** `AreaResult.coverage` y `EngineV3Result.coverage`
+   (0-100) son la fracción del peso configurado que la foto realmente mostró.
+4. **Si el área no tiene nada visible, `score` es `null`** y el área queda `inconclusive`. Un
+   área sin evidencia no vale 0 ni 100.
+
+### Criterios críticos con `not_visible`
+
+Un criterio crítico que no se ve **no reprueba** el área ni dispara `critical_criterion_failed`
+(no hay evidencia de falla), pero **tampoco permite aprobarla**: el área queda `inconclusive`
+y la foto debe repetirse. Sin eso, una foto que esconde el extintor saldría aprobada.
+
+`EngineV3Result.outcome` pasa a tener tres valores (`passed` / `failed` / `inconclusive`) y
+`passed` sigue siendo booleano: `true` solo cuando el resultado es `passed`. Un `fail` real en
+un criterio crítico manda sobre lo inconcluso: si hay evidencia de falla, el resultado es
+`failed`, no `inconclusive`.
+
+### Umbral de cobertura
+
+`ClientConfig.minCoverage` (0-1, opcional, default **0.5**) es la fracción mínima del peso de
+un área que debe verse para darla por evaluada. Por debajo, el área queda `inconclusive`
+aunque lo visible esté perfecto. Es opcional para no invalidar las configuraciones ya guardadas.
+Un cliente que fotografía un catálogo completo puede subirlo; uno que acepta fotos parciales,
+bajarlo.
+
+### Pedir la repetición de la foto
+
+`EngineV3Result.retakeRequired` y `retakeReasons[]` (texto en español, con el criterio y el
+área) dicen qué falta y por qué. Además hay un disparador de escalación nuevo,
+`critical_criterion_not_visible` (con `criterionId` y `areaId` opcionales), para que cada
+cliente decida con qué severidad y a quién se pide la foto nueva. No se genera ningún evento de
+escalación por defecto: la regla la pone el cliente.
+
+### Compatibilidad
+
+- Los cuatro tipos de criterio (`binary`, `scale`, `count`, `presence`) no cambian, ni su
+  validación, ni las configuraciones guardadas: los campos nuevos son opcionales.
+- Si el modelo no manda `status`, el estado se deriva del `rawValue` como antes (binario
+  false → `fail`, escala en el mínimo → `fail`, conteo 0 → `fail`). Si no manda valor, el
+  criterio queda `not_visible` — antes se asumía `false`/0, es decir, se inventaba una falla.
+- Cambian los tipos de salida: `CriterionResult` gana `status`, `scored` y `failureReason`;
+  `normalizedScore` y `rawValue` admiten `null`; `AreaResult` gana `status`, `coverage` y
+  `retakeRequired`; `EngineV3Result` gana `outcome`, `coverage`, `retakeRequired` y
+  `retakeReasons`, y `globalScore` admite `null`. Cualquier consumidor del response de
+  `/api/analyze` con `client_id` debe contemplar `null` y `inconclusive`.
+
+---
+
 ## Referencias
 
 - **`docs/guia-discovery-onboarding.md`** -- Guia de discovery/onboarding de cliente (32 preguntas, 5 fases, 3 capas de valor). **Fuente de verdad** para el system prompt del AI entrevistador.

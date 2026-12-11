@@ -8,6 +8,15 @@
  * 4. Calculate scores server-side (deterministic)
  * 5. Evaluate escalation triggers (escalation.ts)
  * 6. Return EngineV3Result
+ *
+ * Scoring policy for the three states (see spec/01-engine-v3.md):
+ * - `pass` and `fail` are the only states that score.
+ * - `not_visible` is excluded from both the numerator and the denominator of
+ *   the area average, so it neither rewards nor punishes the point of sale.
+ *   The area is then renormalized over the criteria that could be seen.
+ * - A critical criterion that is `not_visible` does not fail the area, but the
+ *   area cannot be certified: it becomes `inconclusive` and the photo must be
+ *   retaken. Same for an area whose visible weight falls below `minCoverage`.
  */
 
 import { analyzeImage } from '@/lib/gemini';
@@ -18,26 +27,117 @@ import type {
   EngineV3Result,
   AreaResult,
   CriterionResult,
+  CriterionStatus,
   EvaluationArea,
   EvaluationCriterion,
   RawLLMResponse,
   RawLLMCriterionResult,
+  ResultStatus,
 } from '@/types/engine';
 
-// ─── Scoring ───
+/** Default share of an area's weight that must be visible to evaluate it. */
+export const DEFAULT_MIN_COVERAGE = 0.5;
 
-function normalizeRawValue(
-  rawValue: boolean | number,
+// ─── Status derivation ───
+
+/**
+ * Values an LLM may return that mean "the photo does not show this".
+ * Kept permissive on purpose: models drift between English and Spanish labels.
+ */
+const NOT_VISIBLE_TOKENS = new Set([
+  'not_visible',
+  'notvisible',
+  'no_visible',
+  'no_se_ve',
+  'noseve',
+  'no visible',
+  'no se ve',
+  'invisible',
+  'unknown',
+  'null',
+  'none',
+  'n/a',
+  'na',
+  'nan',
+  'undefined',
+  '',
+]);
+
+const PASS_TOKENS = new Set(['pass', 'cumple', 'ok', 'true', 'si', 'sí', 'yes', 'visible']);
+const FAIL_TOKENS = new Set(['fail', 'no_cumple', 'nocumple', 'no cumple', 'false', 'no']);
+
+function normalizeToken(value: string): string {
+  return value.trim().toLowerCase();
+}
+
+/** Reads an explicit status coming from the LLM, if it sent one. */
+export function parseStatusToken(value: unknown): CriterionStatus | undefined {
+  if (typeof value === 'boolean') return value ? 'pass' : 'fail';
+  if (typeof value !== 'string') return undefined;
+  const token = normalizeToken(value);
+  if (PASS_TOKENS.has(token)) return 'pass';
+  if (FAIL_TOKENS.has(token)) return 'fail';
+  if (NOT_VISIBLE_TOKENS.has(token)) return 'not_visible';
+  return undefined;
+}
+
+/**
+ * Derives the criterion state from the raw value when the LLM did not send an
+ * explicit status (older prompt shape, or a model that ignored the field).
+ *
+ * `null` / `undefined` means no evidence → `not_visible`, never `fail`.
+ */
+export function deriveCriterionStatus(
+  rawValue: boolean | number | string | null | undefined,
   type: EvaluationCriterion['type'],
   scaleRange?: [number, number],
-): number {
+): CriterionStatus {
+  if (rawValue === null || rawValue === undefined) return 'not_visible';
+
+  if (typeof rawValue === 'string') {
+    const explicit = parseStatusToken(rawValue);
+    if (explicit) return explicit;
+    const asNumber = Number(rawValue);
+    if (Number.isNaN(asNumber)) return 'not_visible';
+    return deriveCriterionStatus(asNumber, type, scaleRange);
+  }
+
   switch (type) {
     case 'binary':
     case 'presence':
-      return rawValue === true ? 100 : 0;
+      return rawValue === true || rawValue === 1 ? 'pass' : 'fail';
 
     case 'scale': {
-      const value = rawValue as number;
+      if (!scaleRange) return 'not_visible';
+      const [min] = scaleRange;
+      return Number(rawValue) <= min ? 'fail' : 'pass';
+    }
+
+    case 'count':
+      return Number(rawValue) > 0 ? 'pass' : 'fail';
+  }
+}
+
+// ─── Scoring ───
+
+/**
+ * Normalizes a raw value to 0-100. Returns null when there is nothing to score
+ * (value missing / not visible) — null is not the same as 0.
+ */
+export function normalizeRawValue(
+  rawValue: boolean | number | null | undefined,
+  type: EvaluationCriterion['type'],
+  scaleRange?: [number, number],
+): number | null {
+  if (rawValue === null || rawValue === undefined) return null;
+
+  switch (type) {
+    case 'binary':
+    case 'presence':
+      return rawValue === true || rawValue === 1 ? 100 : 0;
+
+    case 'scale': {
+      const value = Number(rawValue);
       if (!scaleRange) return 0;
       const [min, max] = scaleRange;
       if (max === min) return 100;
@@ -48,51 +148,68 @@ function normalizeRawValue(
     case 'count': {
       // Count criteria: any count > 0 scores 100, 0 scores 0
       // More nuanced scoring can be added later via threshold-based normalization
-      const count = rawValue as number;
+      const count = Number(rawValue);
       return count > 0 ? 100 : 0;
     }
   }
 }
 
-function isCriterionFailed(
-  rawValue: boolean | number,
+/**
+ * True when a critical criterion failed. `not_visible` is never a failure.
+ * Kept for backwards compatibility; the status-aware path is inside scoreArea.
+ */
+export function isCriterionFailed(
+  rawValue: boolean | number | null | undefined,
   type: EvaluationCriterion['type'],
   critical: boolean,
   scaleRange?: [number, number],
 ): boolean {
   if (!critical) return false;
-
-  switch (type) {
-    case 'binary':
-    case 'presence':
-      return rawValue === false;
-
-    case 'scale': {
-      // Critical scale criterion fails if value is at the minimum of the range
-      if (!scaleRange) return false;
-      return (rawValue as number) <= scaleRange[0];
-    }
-
-    case 'count':
-      return (rawValue as number) === 0;
-  }
+  return deriveCriterionStatus(rawValue, type, scaleRange) === 'fail';
 }
 
-function scoreArea(
+export interface ScoreAreaOptions {
+  /** 0-1, default DEFAULT_MIN_COVERAGE. */
+  minCoverage?: number;
+}
+
+export function scoreArea(
   area: EvaluationArea,
   rawCriteria: RawLLMCriterionResult[],
   passingScore: number = 70,
-): { areaResult: AreaResult; hasCriticalFailure: boolean } {
+  options: ScoreAreaOptions = {},
+): {
+  areaResult: AreaResult;
+  hasCriticalFailure: boolean;
+  hasCriticalNotVisible: boolean;
+  retakeRequired: boolean;
+} {
+  const minCoverage = options.minCoverage ?? DEFAULT_MIN_COVERAGE;
   const criterionResults: CriterionResult[] = [];
   let hasCriticalFailure = false;
+  let hasCriticalNotVisible = false;
 
   for (const criterion of area.criteria) {
     const rawMatch = rawCriteria.find((r) => r.criterionId === criterion.id);
-    const rawValue = rawMatch?.rawValue ?? (criterion.type === 'binary' || criterion.type === 'presence' ? false : 0);
-    const normalizedScore = normalizeRawValue(rawValue, criterion.type, criterion.scaleRange);
-    const failed = isCriterionFailed(rawValue, criterion.type, criterion.critical, criterion.scaleRange);
+    const declaredStatus =
+      rawMatch?.status ??
+      deriveCriterionStatus(rawMatch?.rawValue ?? null, criterion.type, criterion.scaleRange);
+
+    // Without a value there is nothing to judge: a `pass` with no value is still
+    // "no evidence", so it is treated as not_visible instead of scoring 0.
+    const status: CriterionStatus =
+      declaredStatus === 'not_visible' || rawMatch?.rawValue == null ? 'not_visible' : declaredStatus;
+
+    const scored = status !== 'not_visible';
+    // A `not_visible` criterion carries no value: drop whatever the model sent.
+    const rawValue = scored ? (rawMatch?.rawValue ?? null) : null;
+    const normalizedScore = scored
+      ? normalizeRawValue(rawValue, criterion.type, criterion.scaleRange)
+      : null;
+    const failed = criterion.critical && status === 'fail';
 
     if (failed) hasCriticalFailure = true;
+    if (criterion.critical && status === 'not_visible') hasCriticalNotVisible = true;
 
     criterionResults.push({
       criterionId: criterion.id,
@@ -102,78 +219,198 @@ function scoreArea(
       normalizedScore,
       critical: criterion.critical,
       failed,
+      status,
+      scored,
+      failureReason: status === 'fail' ? rawMatch?.failureReason : undefined,
       observation: rawMatch?.observation,
     });
   }
 
-  // Area score = weighted sum of criterion scores
+  // Area score: weighted average over the criteria that could be seen.
+  // `not_visible` criteria leave both the numerator and the denominator.
   const totalWeight = area.criteria.reduce((sum, c) => sum + c.weight, 0);
-  const areaScore = totalWeight > 0
-    ? criterionResults.reduce((sum, cr) => {
-        const criterion = area.criteria.find((c) => c.id === cr.criterionId)!;
-        return sum + cr.normalizedScore * (criterion.weight / totalWeight);
-      }, 0)
-    : 0;
+  const observableWeight = area.criteria.reduce(
+    (sum, c) => sum + (criterionResults.find((cr) => cr.criterionId === c.id)?.scored ? c.weight : 0),
+    0,
+  );
+
+  const areaScore =
+    observableWeight > 0
+      ? criterionResults.reduce((sum, cr) => {
+          const criterion = area.criteria.find((c) => c.id === cr.criterionId)!;
+          if (!cr.scored || cr.normalizedScore === null) return sum;
+          return sum + cr.normalizedScore * (criterion.weight / observableWeight);
+        }, 0)
+      : null;
+
+  const coverage = totalWeight > 0 ? (observableWeight / totalWeight) * 100 : 0;
+
+  let status: ResultStatus;
+  if (hasCriticalFailure) {
+    status = 'failed';
+  } else if (areaScore === null) {
+    status = 'inconclusive';
+  } else if (hasCriticalNotVisible || observableWeight / (totalWeight || 1) < minCoverage) {
+    status = 'inconclusive';
+  } else {
+    status = areaScore >= passingScore ? 'passed' : 'failed';
+  }
 
   return {
     areaResult: {
       areaId: area.id,
       areaName: area.name,
-      score: Math.round(areaScore * 100) / 100,
+      score: areaScore === null ? null : Math.round(areaScore * 100) / 100,
       weight: area.weight,
-      passed: !hasCriticalFailure && areaScore >= passingScore,
+      passed: status === 'passed',
+      status,
+      coverage: Math.round(coverage * 100) / 100,
+      retakeRequired: status === 'inconclusive',
       criteria: criterionResults,
     },
     hasCriticalFailure,
+    hasCriticalNotVisible,
+    retakeRequired: status === 'inconclusive',
   };
 }
 
-function calculateGlobalScore(
-  areaResults: AreaResult[],
-  config: ClientConfig,
-): { globalScore: number; passed: boolean } {
-  switch (config.globalScoringMethod) {
-    case 'weighted': {
-      const totalWeight = areaResults.reduce((sum, a) => sum + a.weight, 0);
-      const globalScore = totalWeight > 0
-        ? areaResults.reduce((sum, a) => sum + a.score * (a.weight / totalWeight), 0)
-        : 0;
-      return {
-        globalScore: Math.round(globalScore * 100) / 100,
-        passed: globalScore >= (config.passingScore ?? 70),
-      };
+export interface GlobalScore {
+  globalScore: number | null;
+  passed: boolean;
+  outcome: ResultStatus;
+  coverage: number;
+  retakeRequired: boolean;
+  retakeReasons: string[];
+}
+
+function buildRetakeReasons(areaResults: AreaResult[], minCoverage: number): string[] {
+  const reasons: string[] = [];
+
+  for (const area of areaResults) {
+    if (!area.retakeRequired) continue;
+
+    for (const criterion of area.criteria) {
+      if (criterion.critical && criterion.status === 'not_visible') {
+        reasons.push(
+          `Área "${area.areaName}": el criterio crítico "${criterion.criterionName}" no se ve en la foto.`,
+        );
+      }
     }
 
+    if (area.coverage < minCoverage * 100) {
+      reasons.push(
+        `Área "${area.areaName}": solo se ve ${Math.round(area.coverage)}% del peso evaluable (mínimo ${Math.round(
+          minCoverage * 100,
+        )}%).`,
+      );
+    } else if (area.score === null) {
+      reasons.push(`Área "${area.areaName}": ningún criterio del área se ve en la foto.`);
+    }
+  }
+
+  return reasons;
+}
+
+export function calculateGlobalScore(
+  areaResults: AreaResult[],
+  config: ClientConfig,
+): GlobalScore {
+  const minCoverage = config.minCoverage ?? DEFAULT_MIN_COVERAGE;
+  const passingScore = config.passingScore ?? 70;
+  // Areas with no visible evidence do not drag the average down; they are
+  // reported through coverage and retakeRequired instead.
+  const scoredAreas = areaResults.filter((a): a is AreaResult & { score: number } => a.score !== null);
+
+  const weightedTotal = scoredAreas.reduce((sum, a) => sum + a.weight, 0);
+  const weightedScore =
+    weightedTotal > 0 ? scoredAreas.reduce((sum, a) => sum + a.score * (a.weight / weightedTotal), 0) : null;
+
+  const totalAreaWeight = areaResults.reduce((sum, a) => sum + a.weight, 0);
+  const coverage =
+    totalAreaWeight > 0
+      ? areaResults.reduce((sum, a) => sum + a.coverage * (a.weight / totalAreaWeight), 0)
+      : 0;
+
+  let globalScore: number | null;
+  let outcome: ResultStatus;
+
+  switch (config.globalScoringMethod) {
+    case 'weighted':
     case 'equal': {
-      const numAreas = areaResults.length;
-      const globalScore = numAreas > 0
-        ? areaResults.reduce((sum, a) => sum + a.score, 0) / numAreas
-        : 0;
-      return {
-        globalScore: Math.round(globalScore * 100) / 100,
-        passed: globalScore >= (config.passingScore ?? 70),
-      };
+      globalScore =
+        scoredAreas.length === 0
+          ? null
+          : config.globalScoringMethod === 'weighted'
+            ? weightedScore
+            : scoredAreas.reduce((sum, a) => sum + a.score, 0) / scoredAreas.length;
+
+      if (globalScore === null) {
+        outcome = 'inconclusive';
+      } else if (globalScore < passingScore) {
+        outcome = 'failed';
+      } else if (areaResults.some((a) => a.status === 'inconclusive')) {
+        // The visible part passes, but the photo does not support a verdict.
+        outcome = 'inconclusive';
+      } else {
+        outcome = 'passed';
+      }
+      break;
     }
 
     case 'pass_fail': {
-      const allCriticalsPassed = areaResults.every((area) =>
-        area.criteria.filter((c) => c.critical).every((c) => !c.failed),
+      // Score is average of scored area scores, for reporting purposes only.
+      globalScore =
+        scoredAreas.length > 0
+          ? scoredAreas.reduce((sum, a) => sum + a.score, 0) / scoredAreas.length
+          : null;
+
+      const anyCriticalFailure = areaResults.some((area) =>
+        area.criteria.some((c) => c.critical && c.failed),
       );
-      // Score is average of area scores for reporting purposes
-      const globalScore = areaResults.length > 0
-        ? areaResults.reduce((sum, a) => sum + a.score, 0) / areaResults.length
-        : 0;
-      return {
-        globalScore: Math.round(globalScore * 100) / 100,
-        passed: allCriticalsPassed,
-      };
+      const anyInconclusive = areaResults.some((a) => a.status === 'inconclusive');
+
+      if (anyCriticalFailure) outcome = 'failed';
+      else if (anyInconclusive || globalScore === null) outcome = 'inconclusive';
+      else outcome = 'passed';
+      break;
     }
   }
+
+  const retakeRequired = areaResults.some((a) => a.retakeRequired);
+
+  return {
+    globalScore: globalScore === null ? null : Math.round(globalScore * 100) / 100,
+    passed: outcome === 'passed',
+    outcome,
+    coverage: Math.round(coverage * 100) / 100,
+    retakeRequired,
+    retakeReasons: retakeRequired ? buildRetakeReasons(areaResults, minCoverage) : [],
+  };
 }
 
 // ─── LLM Response Parsing ───
 
-function parseRawLLMResponse(
+function readRawValue(rc: Record<string, unknown>): boolean | number | null {
+  const raw = rc.rawValue ?? rc.value ?? rc.valor;
+
+  if (typeof raw === 'boolean' || typeof raw === 'number') return raw;
+
+  if (typeof raw === 'string') {
+    const token = normalizeToken(raw);
+    if (NOT_VISIBLE_TOKENS.has(token)) return null;
+    if (token === 'true') return true;
+    if (token === 'false') return false;
+    const asNumber = Number(raw);
+    if (!Number.isNaN(asNumber)) return asNumber;
+    // A state word in rawValue (e.g. "no_cumple") means no numeric value.
+    return null;
+  }
+
+  // Missing value: no evidence. Not a failure.
+  return null;
+}
+
+export function parseRawLLMResponse(
   data: Record<string, unknown>,
   config: ClientConfig,
 ): RawLLMResponse {
@@ -189,21 +426,25 @@ function parseRawLLMResponse(
       return {
         areaId,
         criteria: rawCriteria.map((rc) => {
-          const raw = rc.rawValue;
-          let rawValue: boolean | number;
-          if (typeof raw === 'boolean' || typeof raw === 'number') {
-            rawValue = raw;
-          } else if (typeof raw === 'string') {
-            // LLM sometimes returns "true"/"false" as strings
-            if (raw === 'true') rawValue = true;
-            else if (raw === 'false') rawValue = false;
-            else rawValue = Number(raw) || 0;
-          } else {
-            rawValue = 0;
-          }
+          const criterionId = rc.criterionId as string;
+          const configCriterion = config.evaluationAreas
+            .flatMap((a) => a.criteria)
+            .find((c) => c.id === criterionId);
+
+          const rawValue = readRawValue(rc);
+          const explicitStatus =
+            parseStatusToken(rc.status) ?? parseStatusToken(rc.estado) ?? parseStatusToken(rc.result);
+          const status =
+            explicitStatus ??
+            (configCriterion
+              ? deriveCriterionStatus(rawValue, configCriterion.type, configCriterion.scaleRange)
+              : deriveCriterionStatus(rawValue, 'binary'));
+
           return {
-            criterionId: rc.criterionId as string,
+            criterionId,
             rawValue,
+            status,
+            failureReason: (rc.failureReason as string) ?? undefined,
             observation: (rc.observation as string) ?? undefined,
           };
         }),
@@ -245,18 +486,25 @@ export async function analyzeWithConfig(
   const areaResults: AreaResult[] = config.evaluationAreas.map((area) => {
     const rawArea = rawResponse.areas.find((a) => a.areaId === area.id);
     const rawCriteria = rawArea?.criteria ?? [];
-    const { areaResult } = scoreArea(area, rawCriteria, config.passingScore ?? 70);
+    const { areaResult } = scoreArea(area, rawCriteria, config.passingScore ?? 70, {
+      minCoverage: config.minCoverage,
+    });
     return areaResult;
   });
 
   // Calculate global score
-  const { globalScore, passed } = calculateGlobalScore(areaResults, config);
+  const { globalScore, passed, outcome, coverage, retakeRequired, retakeReasons } =
+    calculateGlobalScore(areaResults, config);
 
   // Build partial result for escalation evaluation
   const engineResult: EngineV3Result = {
     areas: areaResults,
     globalScore,
     passed,
+    outcome,
+    coverage,
+    retakeRequired,
+    retakeReasons,
     globalScoringMethod: config.globalScoringMethod,
     escalations: [],
     summary: rawResponse.summary,
@@ -280,6 +528,3 @@ export async function analyzeWithConfig(
     throw error;
   }
 }
-
-// Export scoring functions for testing
-export { normalizeRawValue, isCriterionFailed, scoreArea, calculateGlobalScore };

@@ -24,6 +24,11 @@ const escalationTriggerSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('any_criterion_failed_in_area'), areaId: z.string().min(1) }),
   z.object({ type: z.literal('count_below'), criterionId: z.string().min(1), threshold: z.number() }),
   z.object({ type: z.literal('count_above'), criterionId: z.string().min(1), threshold: z.number() }),
+  z.object({
+    type: z.literal('critical_criterion_not_visible'),
+    criterionId: z.string().min(1).optional(),
+    areaId: z.string().min(1).optional(),
+  }),
 ]);
 
 const evaluationCriterionSchema = z
@@ -103,6 +108,9 @@ export const clientConfigSchema = z
     evaluationAreas: z.array(evaluationAreaSchema).min(1).max(10),
     globalScoringMethod: z.enum(['weighted', 'equal', 'pass_fail']),
     passingScore: z.number().min(0).max(100).optional(),
+    // Share of an area's weight that must be visible to evaluate it. Optional so
+    // configs saved before the three-state change keep validating.
+    minCoverage: z.number().min(0).max(1).optional(),
     escalationRules: z.array(escalationRuleSchema).max(20),
     industryContext: z
       .string()

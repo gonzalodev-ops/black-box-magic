@@ -26,18 +26,18 @@ function formatCriterion(criterion: EvaluationCriterion, index: number): string 
 
   switch (criterion.type) {
     case 'binary':
-      typeInfo = 'Tipo: binario (true/false)';
+      typeInfo = 'Tipo: binario | Valores: cumple (true) / no cumple (false) / no se ve';
       break;
     case 'presence':
-      typeInfo = 'Tipo: presencia (true/false)';
+      typeInfo = 'Tipo: presencia | Valores: cumple (true) / no cumple (false) / no se ve';
       break;
     case 'scale':
       typeInfo = criterion.scaleRange
-        ? `Tipo: escala (${criterion.scaleRange[0]}–${criterion.scaleRange[1]})`
-        : 'Tipo: escala';
+        ? `Tipo: escala (${criterion.scaleRange[0]}–${criterion.scaleRange[1]}) | Valores: número en el rango / no se ve`
+        : 'Tipo: escala | Valores: número en el rango / no se ve';
       break;
     case 'count':
-      typeInfo = 'Tipo: conteo (número entero)';
+      typeInfo = 'Tipo: conteo (número entero) | Valores: entero / no se ve';
       break;
   }
 
@@ -61,6 +61,30 @@ function formatArea(area: EvaluationArea, index: number): string {
   ].join('\n');
 }
 
+/**
+ * Explains the three states every criterion can take. Without this the model
+ * reports a blocked view as a failure, which punishes the point of sale for a
+ * bad photo.
+ */
+function buildCriteriaStatesSection(): string {
+  return [
+    '## ESTADOS POR CRITERIO (obligatorio)',
+    '',
+    'Cada criterio se evalúa con uno de tres estados, sin excepción:',
+    '',
+    '1. `pass` — cumple: la foto muestra evidencia clara de que el criterio se cumple.',
+    '2. `fail` — no cumple: la foto muestra evidencia clara de que el criterio NO se cumple.',
+    '3. `not_visible` — no se ve: la foto no permite juzgar el criterio (fuera de cuadro, tapado por una persona u objeto, borroso, muy lejos, oscuro, recortado o de espaldas).',
+    '',
+    'Reglas:',
+    '- No adivines y no supongas. Si no puedes ver lo necesario para juzgar, usa `not_visible`, no `fail`.',
+    '- `not_visible` NO es una falla: significa que la foto debe repetirse. No lo uses para castigar ni para aprobar.',
+    '- `failureReason` (qué está mal y por qué) se pide SOLO cuando el estado es `fail`.',
+    '- Cuando el estado es `not_visible`, `rawValue` va en `null` y `observation` explica qué impide verlo y qué hace falta para verlo.',
+    '- Usa `not_visible` también cuando el criterio esté fuera de la cobertura de la foto, no solo cuando esté borroso.',
+  ].join('\n');
+}
+
 function buildScoringInstructions(config: ClientConfig): string {
   switch (config.globalScoringMethod) {
     case 'weighted':
@@ -81,21 +105,23 @@ function buildResponseSchema(config: ClientConfig): string {
           switch (criterion.type) {
             case 'binary':
             case 'presence':
-              rawValueComment = 'boolean';
+              rawValueComment = 'boolean | null';
               break;
             case 'scale':
               rawValueComment = criterion.scaleRange
-                ? `number (${criterion.scaleRange[0]}–${criterion.scaleRange[1]})`
-                : 'number';
+                ? `number (${criterion.scaleRange[0]}–${criterion.scaleRange[1]}) | null`
+                : 'number | null';
               break;
             case 'count':
-              rawValueComment = 'integer';
+              rawValueComment = 'integer | null';
               break;
           }
           return [
             '          {',
             `            "criterionId": "${criterion.id}",`,
+            '            "status": "pass | fail | not_visible",',
             `            "rawValue": <${rawValueComment}>,`,
+            '            "failureReason": "string — SOLO si status es fail",',
             '            "observation": "string opcional"',
             '          }',
           ].join('\n');
@@ -159,6 +185,8 @@ export function buildAnalysisPrompt(config: ClientConfig): string {
     '',
     areasSection,
     '',
+    buildCriteriaStatesSection(),
+    '',
     '## INSTRUCCIONES DE PUNTUACIÓN',
     '',
     scoringInstructions,
@@ -200,21 +228,36 @@ export function buildEscalationPrompt(
       );
 
       const failedCriteria = areaResult.criteria.filter((c) => c.failed);
+      const notVisibleCriteria = areaResult.criteria.filter((c) => c.status === 'not_visible');
 
       const criteriaLines = failedCriteria
         .map((c) => {
           const criticalTag = c.critical ? ' [CRÍTICO]' : '';
-          const observation = c.observation ? ` — "${c.observation}"` : '';
-          return `  - ${c.criterionName}${criticalTag}: valor=${c.rawValue}${observation}`;
+          const reason = c.failureReason ? ` — falla: "${c.failureReason}"` : '';
+          const observation = c.observation ? ` (observación: "${c.observation}")` : '';
+          return `  - ${c.criterionName}${criticalTag}: valor=${c.rawValue}${reason}${observation}`;
         })
         .join('\n');
 
+      const notVisibleLines = notVisibleCriteria
+        .map((c) => {
+          const criticalTag = c.critical ? ' [CRÍTICO]' : '';
+          const observation = c.observation ? ` — "${c.observation}"` : '';
+          return `  - ${c.criterionName}${criticalTag}${observation}`;
+        })
+        .join('\n');
+
+      const scoreLabel = areaResult.score === null ? 'sin evidencia suficiente' : `${areaResult.score}/100`;
+
       return [
-        `Área: ${areaResult.areaName} (score: ${areaResult.score}/100, aprobó: ${areaResult.passed ? 'sí' : 'no'})`,
+        `Área: ${areaResult.areaName} (score: ${scoreLabel}, estado: ${areaResult.status}, cobertura: ${Math.round(areaResult.coverage)}%)`,
         areaConfig?.description ? `Descripción: ${areaConfig.description}` : null,
         failedCriteria.length > 0
           ? `Criterios fallidos:\n${criteriaLines}`
           : 'Sin criterios fallidos.',
+        notVisibleCriteria.length > 0
+          ? `Criterios que NO se ven (la foto debe repetirse, no son fallas):\n${notVisibleLines}`
+          : null,
       ]
         .filter(Boolean)
         .join('\n');

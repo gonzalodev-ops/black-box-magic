@@ -149,13 +149,21 @@ export default function MvpPage() {
     fail: criteria.filter((criterion) => criterion.status === 'fail').length,
     hidden: criteria.filter((criterion) => criterion.status === 'not_visible').length,
   };
-  const scoreLabel =
-    result && result.globalScore !== null ? Math.round(result.globalScore).toString() : '—';
+  // A photo that does not support a verdict shows no score and no "no cumple":
+  // the engine returns `inconclusive` and asks for a retake instead.
+  const showScore = !!result && result.outcome !== 'inconclusive' && result.globalScore !== null;
+  const scoreLabel = showScore && result?.globalScore != null
+    ? Math.round(result.globalScore).toString()
+    : '—';
 
   return (
     <main className="mvp">
+      <div className="mvp__topbar">
+        <img className="mvp__logo" src="/multillantas-logo.png" alt="Multi Llantas Nieto" />
+        <span className="mvp__topbar-tag">Prueba de evaluación</span>
+      </div>
+
       <header className="mvp__header">
-        <p className="mvp__kicker">Multi Llantas · prueba</p>
         <h1 className="mvp__title">Evalúa una foto del punto de venta</h1>
         <p className="mvp__lead">
           Toma o sube una foto. La revisamos contra los 64 criterios del catálogo y te decimos
@@ -242,6 +250,13 @@ export default function MvpPage() {
             </span>
           </div>
 
+          {!showScore && (
+            <p className="mvp__no-score">
+              Sin puntaje: la foto no alcanza para calificar. Repite la toma con el punto de venta a
+              la vista.
+            </p>
+          )}
+
           {result.summary && <p className="mvp__summary">{result.summary}</p>}
 
           {result.retakeRequired && (
@@ -265,7 +280,11 @@ export default function MvpPage() {
               <header className="mvp__area-head">
                 <h2 className="mvp__area-name">{area.areaName}</h2>
                 <span className={`badge ${badgeClass(area.status)}`}>
-                  {area.score === null ? 'Sin evidencia' : `${Math.round(area.score)}/100`}
+                  {area.status === 'inconclusive'
+                    ? 'Sin veredicto'
+                    : area.score === null
+                      ? 'Sin evidencia'
+                      : `${Math.round(area.score)}/100`}
                 </span>
               </header>
               <ul className="mvp__criteria">
@@ -311,69 +330,125 @@ export default function MvpPage() {
 
       <style jsx>{`
         .mvp {
-          max-width: 520px;
-          margin: 0 auto;
-          padding: 1.25rem 1rem 3rem;
-          display: flex;
-          flex-direction: column;
-          gap: 1.25rem;
+          --azul: #005c96;
+          --azul-oscuro: #00456f;
+          --rojo: #e32323;
+          --tinta: #14202b;
+          --gris: #5d6b78;
+          --linea: #dde4ea;
+          --fondo: #f2f5f8;
+          min-height: 100vh;
+          background: var(--fondo);
+          padding: 0 0 3rem;
+          font-family: var(--font);
+          color: var(--tinta);
         }
-        .mvp__kicker {
-          font-size: 0.7rem;
+        .mvp__topbar {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 0.75rem;
+          background: var(--azul);
+          padding: 0.7rem 1rem;
+          position: sticky;
+          top: 0;
+          z-index: 5;
+          box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+        }
+        .mvp__logo {
+          height: 26px;
+          width: auto;
+          background: #fff;
+          padding: 3px 6px;
+          border-radius: 4px;
+        }
+        .mvp__topbar-tag {
+          color: #fff;
+          font-size: 0.65rem;
           font-weight: 700;
-          letter-spacing: 0.12em;
+          letter-spacing: 0.08em;
           text-transform: uppercase;
-          color: var(--text-muted);
+          opacity: 0.9;
+        }
+        .mvp__header {
+          padding: 1.25rem 1rem 0.25rem;
         }
         .mvp__title {
-          font-size: 1.5rem;
-          font-weight: 900;
-          line-height: 1.15;
-          margin-top: 0.35rem;
+          font-size: 1.45rem;
+          font-weight: 800;
+          line-height: 1.2;
+          color: var(--azul);
         }
         .mvp__lead {
           font-size: 0.9rem;
-          color: var(--text-muted);
-          margin-top: 0.5rem;
+          color: var(--gris);
+          margin-top: 0.45rem;
+        }
+        .mvp__capture,
+        .mvp__result,
+        .mvp__loading {
+          margin: 1rem;
+          background: #fff;
+          border-radius: 14px;
+          box-shadow: 0 1px 3px rgba(16, 42, 67, 0.12);
+          padding: 1rem;
         }
         .mvp__capture {
           display: flex;
           flex-direction: column;
           gap: 0.75rem;
         }
+        .mvp__result {
+          display: flex;
+          flex-direction: column;
+          gap: 0.9rem;
+        }
         .mvp__big {
           width: 100%;
-          padding: 1.1rem;
+          padding: 1.05rem;
           font-size: 1rem;
+          border-radius: 10px;
+          background: var(--rojo);
+          border-color: var(--rojo);
+          color: #fff;
+          font-weight: 800;
+          letter-spacing: 0.04em;
+        }
+        .mvp__big.btn--secondary {
+          background: #fff;
+          border-color: var(--azul);
+          color: var(--azul);
         }
         .mvp__hint {
           font-size: 0.75rem;
-          color: var(--text-muted);
+          color: var(--gris);
           text-align: center;
         }
         .mvp__preview {
           width: 100%;
           max-height: 46vh;
           object-fit: cover;
-          border: 2px solid var(--border);
+          border-radius: 10px;
+          border: 1px solid var(--linea);
         }
         .mvp__field {
           display: flex;
           flex-direction: column;
           gap: 0.35rem;
-          font-size: 0.75rem;
+          font-size: 0.7rem;
           font-weight: 700;
           text-transform: uppercase;
           letter-spacing: 0.05em;
-          color: var(--text-muted);
+          color: var(--gris);
         }
         .mvp__field select {
           font-family: var(--font);
           font-size: 0.95rem;
           padding: 0.7rem;
-          border: 2px solid var(--border);
-          background: var(--bg-white);
-          color: var(--text);
+          border: 1px solid var(--linea);
+          border-radius: 8px;
+          background: #fff;
+          color: var(--tinta);
         }
         .mvp__actions {
           display: flex;
@@ -387,22 +462,45 @@ export default function MvpPage() {
           align-items: center;
           gap: 0.75rem;
           font-size: 0.85rem;
-          color: var(--text-muted);
+          color: var(--gris);
         }
         .mvp__error {
+          margin: 1rem;
+          padding: 0.8rem 1rem;
+          background: #fdecec;
+          border-left: 4px solid var(--rojo);
+          border-radius: 8px;
           font-size: 0.85rem;
           font-weight: 600;
-          color: var(--accent-red);
+          color: #a11414;
         }
-        .mvp__result {
-          display: flex;
-          flex-direction: column;
-          gap: 0.9rem;
+        .mvp :global(.badge) {
+          border-radius: 999px;
+          border-width: 1px;
+          font-size: 0.62rem;
+          padding: 0.22rem 0.6rem;
+          white-space: nowrap;
+        }
+        .mvp :global(.badge--green) {
+          background: #e8f7ee;
+          color: #12703a;
+          border-color: #12703a;
+        }
+        .mvp :global(.badge--red) {
+          background: #fdecec;
+          color: #a11414;
+          border-color: #a11414;
+        }
+        .mvp :global(.badge--yellow) {
+          background: #fff8e6;
+          color: #8a6100;
+          border-color: #8a6100;
         }
         .mvp__score-row {
           display: flex;
-          align-items: baseline;
+          align-items: center;
           justify-content: space-between;
+          gap: 0.5rem;
         }
         .mvp__score {
           display: flex;
@@ -411,18 +509,26 @@ export default function MvpPage() {
         }
         .mvp__score-value {
           font-size: 3rem;
-          font-weight: 900;
+          font-weight: 800;
           line-height: 1;
+          color: var(--azul);
         }
         .mvp__score-max {
           font-size: 0.9rem;
-          color: var(--text-muted);
+          color: var(--gris);
+        }
+        .mvp__no-score {
+          font-size: 0.85rem;
+          font-weight: 700;
+          color: var(--rojo);
         }
         .mvp__summary {
           font-size: 0.9rem;
         }
         .mvp__retake {
-          border: 2px solid var(--accent-yellow);
+          background: #fff8e6;
+          border-left: 4px solid #eab308;
+          border-radius: 8px;
           padding: 0.75rem;
           font-size: 0.8rem;
         }
@@ -431,14 +537,14 @@ export default function MvpPage() {
         }
         .mvp__counts {
           font-size: 0.8rem;
-          color: var(--text-muted);
+          color: var(--gris);
         }
         .mvp__area {
           display: flex;
           flex-direction: column;
           gap: 0.4rem;
-          padding-top: 0.6rem;
-          border-top: 1px solid var(--border-light);
+          padding-top: 0.7rem;
+          border-top: 1px solid var(--linea);
         }
         .mvp__area-head {
           display: flex;
@@ -449,26 +555,29 @@ export default function MvpPage() {
         .mvp__area-name {
           font-size: 0.95rem;
           font-weight: 800;
+          color: var(--azul);
         }
         .mvp__criteria {
           list-style: none;
           display: flex;
           flex-direction: column;
-          gap: 0.5rem;
+          gap: 0.4rem;
         }
         .mvp__criterion {
-          border: 2px solid var(--border-light);
-          border-left-width: 6px;
-          padding: 0.7rem 0.8rem;
+          border: 1px solid var(--linea);
+          border-left-width: 4px;
+          border-radius: 8px;
+          padding: 0.6rem 0.7rem;
+          background: #fbfcfd;
         }
         .mvp__criterion--pass {
-          border-left-color: var(--accent-green);
+          border-left-color: #16a34a;
         }
         .mvp__criterion--fail {
-          border-left-color: var(--accent-red);
+          border-left-color: var(--rojo);
         }
         .mvp__criterion--not_visible {
-          border-left-color: var(--accent-yellow);
+          border-left-color: #eab308;
         }
         .mvp__criterion-head {
           display: flex;
@@ -480,31 +589,31 @@ export default function MvpPage() {
         }
         .mvp__criterion-name {
           font-weight: 700;
-          font-size: 0.9rem;
+          font-size: 0.85rem;
           flex: 1;
         }
         .mvp__criterion-status {
-          font-size: 0.7rem;
+          font-size: 0.65rem;
           font-weight: 700;
           text-transform: uppercase;
           letter-spacing: 0.05em;
-          color: var(--text-muted);
+          color: var(--gris);
         }
         .mvp__criterion-note {
           font-size: 0.8rem;
-          margin-top: 0.35rem;
+          margin-top: 0.3rem;
         }
         .mvp__criterion-note--muted {
-          color: var(--text-muted);
+          color: var(--gris);
         }
         .mvp__meta {
           font-family: var(--mono);
           font-size: 0.7rem;
-          color: var(--text-muted);
+          color: var(--gris);
         }
         .mvp__disclaimer {
           font-size: 0.7rem;
-          color: var(--text-muted);
+          color: var(--gris);
         }
       `}</style>
     </main>

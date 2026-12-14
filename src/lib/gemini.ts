@@ -6,6 +6,8 @@
 
 const GEMINI_API_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
 const PRIMARY_MODEL = 'gemini-3.1-flash-lite-preview';
+/** Output ceiling for a single analysis. Configs with many criteria need more. */
+export const DEFAULT_MAX_OUTPUT_TOKENS = 8192;
 const FALLBACK_MODEL = 'gemini-3-flash-preview';
 
 interface GeminiResponse {
@@ -45,7 +47,8 @@ async function callGemini(
   imageBase64: string,
   mimeType: string,
   prompt: string,
-  apiKey: string
+  apiKey: string,
+  maxOutputTokens: number = DEFAULT_MAX_OUTPUT_TOKENS
 ): Promise<GeminiResponse> {
   const response = await fetch(
     `${GEMINI_API_URL}/${model}:generateContent?key=${apiKey}`,
@@ -67,7 +70,7 @@ async function callGemini(
           },
         ],
         generationConfig: {
-          maxOutputTokens: 8192,
+          maxOutputTokens,
           temperature: 0.2,
           responseMimeType: 'application/json',
         },
@@ -173,19 +176,20 @@ export async function analyzeImage(
   imageBase64: string,
   mimeType: string,
   prompt: string,
-  apiKey: string
+  apiKey: string,
+  maxOutputTokens: number = DEFAULT_MAX_OUTPUT_TOKENS
 ): Promise<AnalysisResult> {
   const startTime = Date.now();
   let model = PRIMARY_MODEL;
 
   let geminiResponse: GeminiResponse;
   try {
-    geminiResponse = await callGemini(model, imageBase64, mimeType, prompt, apiKey);
+    geminiResponse = await callGemini(model, imageBase64, mimeType, prompt, apiKey, maxOutputTokens);
   } catch (error) {
     // Fallback to secondary model
     console.warn(`Primary model failed, falling back to ${FALLBACK_MODEL}:`, error);
     model = FALLBACK_MODEL;
-    geminiResponse = await callGemini(model, imageBase64, mimeType, prompt, apiKey);
+    geminiResponse = await callGemini(model, imageBase64, mimeType, prompt, apiKey, maxOutputTokens);
   }
 
   const processingTime = Date.now() - startTime;

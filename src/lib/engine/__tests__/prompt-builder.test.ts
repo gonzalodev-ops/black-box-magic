@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { buildAnalysisPrompt, buildEscalationPrompt } from '@/lib/engine/prompt-builder';
 import { QSR_DEFAULT_CONFIG } from '@/lib/engine/qsr-default-config';
-import type { AreaResult } from '@/types/engine';
+import type { AreaResult, ClientConfig } from '@/types/engine';
 
 // ─── buildAnalysisPrompt ─────────────────────────────────────────────────────
 
@@ -227,5 +227,147 @@ describe('buildEscalationPrompt — criterios no visibles', () => {
     expect(prompt).toContain('sin evidencia suficiente');
     expect(prompt).toContain('estado: inconclusive');
     expect(prompt).toContain('cobertura: 0%');
+  });
+});
+
+// ─── buildAnalysisPrompt — filtro por tipo de foto ───────────────────────────
+
+describe('buildAnalysisPrompt — filtro por tipo de foto', () => {
+  const config: ClientConfig = {
+    clientId: 'cliente-prueba',
+    clientName: 'Cliente de prueba',
+    industry: 'retail_btl',
+    evaluationAreas: [
+      {
+        id: 'fachada',
+        name: 'Fachada y letrero',
+        description: 'Estado de la fachada y del letrero.',
+        weight: 0.4,
+        applicableTo: ['facade'],
+        criteria: [
+          {
+            id: 'fach-limpia',
+            name: 'Fachada limpia',
+            type: 'binary',
+            description: '',
+            weight: 1,
+            critical: true,
+          },
+        ],
+      },
+      {
+        id: 'anaquel',
+        name: 'Anaquel y producto',
+        description: 'Exhibición del producto en anaquel.',
+        weight: 0.4,
+        applicableTo: ['retail_shelf'],
+        criteria: [
+          {
+            id: 'anq-producto',
+            name: 'Producto exhibido',
+            type: 'binary',
+            description: '',
+            weight: 1,
+            critical: false,
+          },
+        ],
+      },
+      {
+        id: 'orden-local',
+        name: 'Orden general del local',
+        description: 'Orden y limpieza generales.',
+        weight: 0.2,
+        criteria: [
+          {
+            id: 'gen-orden',
+            name: 'Local ordenado',
+            type: 'binary',
+            description: '',
+            weight: 1,
+            critical: false,
+          },
+        ],
+      },
+    ],
+    globalScoringMethod: 'weighted',
+    passingScore: 70,
+    escalationRules: [],
+    industryContext: 'Contexto de prueba.',
+    customInstructions: 'Instrucciones de prueba.',
+    version: 1,
+    createdAt: '2026-12-14T00:00:00.000Z',
+    updatedAt: '2026-12-14T00:00:00.000Z',
+  };
+
+  it('evaluates every area when the photo declares no type', () => {
+    const prompt = buildAnalysisPrompt(config);
+
+    expect(prompt).toContain('Fachada y letrero');
+    expect(prompt).toContain('Anaquel y producto');
+    expect(prompt).toContain('Orden general del local');
+    expect(prompt).not.toContain('## TIPO DE FOTO');
+  });
+
+  it('keeps only the areas of the declared type, plus the ones that apply everywhere', () => {
+    const prompt = buildAnalysisPrompt(config, { photoType: 'facade' });
+
+    expect(prompt).toContain('Fachada y letrero');
+    expect(prompt).toContain('Orden general del local');
+    expect(prompt).not.toContain('Anaquel y producto');
+  });
+
+  it('leaves the excluded areas out of the response schema too', () => {
+    const prompt = buildAnalysisPrompt(config, { photoType: 'facade' });
+
+    expect(prompt).toContain('"areaId": "fachada"');
+    expect(prompt).toContain('"areaId": "orden-local"');
+    expect(prompt).not.toContain('"areaId": "anaquel"');
+    expect(prompt).not.toContain('anq-producto');
+  });
+
+  it('states the declared type and forbids evaluating the excluded areas', () => {
+    const prompt = buildAnalysisPrompt(config, { photoType: 'facade' });
+
+    expect(prompt).toContain('## TIPO DE FOTO');
+    expect(prompt).toContain('La foto se declaró como `facade`');
+    expect(prompt).toContain('Solo se evalúan las áreas que aplican a ese tipo de foto (2 de 3)');
+    expect(prompt).toContain('No evalúes ni devuelvas áreas que no estén en la lista');
+  });
+
+  it('normalizes the declared type before matching', () => {
+    const prompt = buildAnalysisPrompt(config, { photoType: 'Retail Shelf' });
+
+    expect(prompt).toContain('Anaquel y producto');
+    expect(prompt).not.toContain('Fachada y letrero');
+    expect(prompt).toContain('`retail_shelf`');
+  });
+
+  it('keeps the areas that apply everywhere when the other areas do not match', () => {
+    const prompt = buildAnalysisPrompt(config, { photoType: 'equipment' });
+
+    expect(prompt).toContain('Orden general del local');
+    expect(prompt).not.toContain('Fachada y letrero');
+    expect(prompt).not.toContain('Anaquel y producto');
+  });
+
+  it('falls back to every area when no area declares the type, and says so', () => {
+    const allTyped: ClientConfig = {
+      ...config,
+      evaluationAreas: config.evaluationAreas.filter((area) => area.applicableTo !== undefined),
+    };
+
+    const prompt = buildAnalysisPrompt(allTyped, { photoType: 'equipment' });
+
+    expect(prompt).toContain('Fachada y letrero');
+    expect(prompt).toContain('Anaquel y producto');
+    expect(prompt).toContain('Ninguna área declara ese tipo de foto, así que se evalúan todas.');
+  });
+
+  it('does not filter a "general" photo', () => {
+    const prompt = buildAnalysisPrompt(config, { photoType: 'general' });
+
+    expect(prompt).toContain('Fachada y letrero');
+    expect(prompt).toContain('Anaquel y producto');
+    expect(prompt).not.toContain('No evalúes ni devuelvas áreas');
   });
 });

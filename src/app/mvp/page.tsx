@@ -143,6 +143,12 @@ export default function MvpPage() {
 
   const result = response?.result;
   const criteria = result?.areas.flatMap((area) => area.criteria) ?? [];
+  const counts = {
+    total: criteria.length,
+    pass: criteria.filter((criterion) => criterion.status === 'pass').length,
+    fail: criteria.filter((criterion) => criterion.status === 'fail').length,
+    hidden: criteria.filter((criterion) => criterion.status === 'not_visible').length,
+  };
   const scoreLabel =
     result && result.globalScore !== null ? Math.round(result.globalScore).toString() : '—';
 
@@ -152,7 +158,8 @@ export default function MvpPage() {
         <p className="mvp__kicker">Multi Llantas · prueba</p>
         <h1 className="mvp__title">Evalúa una foto del punto de venta</h1>
         <p className="mvp__lead">
-          Toma o sube una foto. La revisamos contra seis criterios y te decimos si cumple.
+          Toma o sube una foto. La revisamos contra los 64 criterios del catálogo y te decimos
+          cuáles cumple, cuáles no y cuáles la foto no alcanza a mostrar.
         </p>
       </header>
 
@@ -248,30 +255,45 @@ export default function MvpPage() {
             </div>
           )}
 
-          <ul className="mvp__criteria">
-            {criteria.map((criterion) => (
-              <li
-                key={criterion.criterionId}
-                className={`mvp__criterion mvp__criterion--${criterion.status}`}
-              >
-                <div className="mvp__criterion-head">
-                  <span className="mvp__criterion-mark">{STATUS_MARK[criterion.status]}</span>
-                  <span className="mvp__criterion-name">{criterion.criterionName}</span>
-                  <span className="mvp__criterion-status">{STATUS_LABEL[criterion.status]}</span>
-                </div>
-                {criterion.status === 'fail' && (
-                  <p className="mvp__criterion-note">
-                    {criterion.failureReason || 'No se ve cumplido en la foto.'}
-                  </p>
-                )}
-                {criterion.status === 'not_visible' && (
-                  <p className="mvp__criterion-note mvp__criterion-note--muted">
-                    {criterion.observation || 'La foto no permite verlo.'}
-                  </p>
-                )}
-              </li>
-            ))}
-          </ul>
+          <p className="mvp__counts">
+            {counts.total} criterios · {counts.pass} cumplen · {counts.fail} no cumplen ·{' '}
+            {counts.hidden} no se ven
+          </p>
+
+          {result.areas.map((area) => (
+            <section key={area.areaId} className="mvp__area">
+              <header className="mvp__area-head">
+                <h2 className="mvp__area-name">{area.areaName}</h2>
+                <span className={`badge ${badgeClass(area.status)}`}>
+                  {area.score === null ? 'Sin evidencia' : `${Math.round(area.score)}/100`}
+                </span>
+              </header>
+              <ul className="mvp__criteria">
+                {area.criteria.map((criterion) => (
+                  <li
+                    key={criterion.criterionId}
+                    className={`mvp__criterion mvp__criterion--${criterion.status}`}
+                  >
+                    <div className="mvp__criterion-head">
+                      <span className="mvp__criterion-mark">{STATUS_MARK[criterion.status]}</span>
+                      <span className="mvp__criterion-name">{criterion.criterionName}</span>
+                      <span className="mvp__criterion-status">{STATUS_LABEL[criterion.status]}</span>
+                    </div>
+                    {criterion.status === 'fail' && (
+                      <p className="mvp__criterion-note">
+                        {criterion.failureReason || 'No se ve cumplido en la foto.'}
+                      </p>
+                    )}
+                    {criterion.status === 'not_visible' && (
+                      <p className="mvp__criterion-note mvp__criterion-note--muted">
+                        {criterion.observation || 'La foto no permite verlo.'}
+                      </p>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))}
 
           <p className="mvp__meta">
             {response?.meta.model} · {((response?.meta.processing_time_ms ?? 0) / 1000).toFixed(1)} s
@@ -406,6 +428,27 @@ export default function MvpPage() {
         }
         .mvp__retake ul {
           margin: 0.35rem 0 0 1.1rem;
+        }
+        .mvp__counts {
+          font-size: 0.8rem;
+          color: var(--text-muted);
+        }
+        .mvp__area {
+          display: flex;
+          flex-direction: column;
+          gap: 0.4rem;
+          padding-top: 0.6rem;
+          border-top: 1px solid var(--border-light);
+        }
+        .mvp__area-head {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 0.5rem;
+        }
+        .mvp__area-name {
+          font-size: 0.95rem;
+          font-weight: 800;
         }
         .mvp__criteria {
           list-style: none;

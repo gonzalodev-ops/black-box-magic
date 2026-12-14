@@ -318,9 +318,15 @@ export function calculateGlobalScore(
 ): GlobalScore {
   const minCoverage = config.minCoverage ?? DEFAULT_MIN_COVERAGE;
   const passingScore = config.passingScore ?? 70;
-  // Areas with no visible evidence do not drag the average down; they are
-  // reported through coverage and retakeRequired instead.
-  const scoredAreas = areaResults.filter((a): a is AreaResult & { score: number } => a.score !== null);
+  // Only areas that actually support a verdict feed the global score. An area
+  // with no visible evidence has `score: null` and drops out; an area whose
+  // coverage is below `minCoverage` — or whose critical criterion is not visible
+  // — keeps a numeric score for display but is `inconclusive`, so it must not
+  // decide the global score either. Otherwise a photo that shows 3% of the
+  // store could produce "60/100, no cumple" out of a single partially seen area.
+  const scoredAreas = areaResults.filter(
+    (a): a is AreaResult & { score: number } => a.score !== null && a.status !== 'inconclusive',
+  );
 
   const weightedTotal = scoredAreas.reduce((sum, a) => sum + a.weight, 0);
   const weightedScore =

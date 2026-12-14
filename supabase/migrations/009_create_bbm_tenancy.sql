@@ -66,20 +66,42 @@ CREATE INDEX IF NOT EXISTS idx_bbm_planograms_client_id ON bbm_planograms(client
 
 ALTER TABLE bbm_incidences ENABLE ROW LEVEL SECURITY;
 
-CREATE POLICY IF NOT EXISTS bbm_incidences_tenant_isolation ON bbm_incidences
-  FOR ALL
-  USING (
-    -- service-role bypasea esto; esta policy protege contra queries con anon/authenticated key
-    client_id IS NOT NULL
-  );
+-- CREATE POLICY no soporta IF NOT EXISTS en PostgreSQL (falla con error de sintaxis,
+-- verificado en PG 16). Se usa un bloque DO idempotente con el mismo efecto.
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies
+    WHERE schemaname = 'public' AND tablename = 'bbm_incidences'
+      AND policyname = 'bbm_incidences_tenant_isolation'
+  ) THEN
+    CREATE POLICY bbm_incidences_tenant_isolation ON bbm_incidences
+      FOR ALL
+      USING (
+        -- service-role bypasea esto; esta policy protege contra queries con anon/authenticated key
+        client_id IS NOT NULL
+      );
+  END IF;
+END
+$$;
 
 ALTER TABLE bbm_ubiqo_captures ENABLE ROW LEVEL SECURITY;
 
-CREATE POLICY IF NOT EXISTS bbm_ubiqo_captures_tenant_isolation ON bbm_ubiqo_captures
-  FOR ALL
-  USING (
-    client_id IS NOT NULL
-  );
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies
+    WHERE schemaname = 'public' AND tablename = 'bbm_ubiqo_captures'
+      AND policyname = 'bbm_ubiqo_captures_tenant_isolation'
+  ) THEN
+    CREATE POLICY bbm_ubiqo_captures_tenant_isolation ON bbm_ubiqo_captures
+      FOR ALL
+      USING (
+        client_id IS NOT NULL
+      );
+  END IF;
+END
+$$;
 
 -- ============================================================================
 -- SEED + BACKFILL MVP

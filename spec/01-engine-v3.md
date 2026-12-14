@@ -232,9 +232,9 @@ El prompt builder construye prompts dinamicos desde ClientConfig:
 ```typescript
 // src/lib/engine/prompt-builder.ts
 
-function buildAnalysisPrompt(config: ClientConfig): string {
+function buildAnalysisPrompt(config: ClientConfig, options?: { photoType?: string }): string {
   // 1. Contexto de industria
-  // 2. Areas de evaluacion con criterios
+  // 2. Areas de evaluacion con criterios (filtradas por tipo de foto, si se declaro)
   // 3. Instrucciones de scoring segun metodo
   // 4. Reglas de escalacion
   // 5. Formato de respuesta esperado
@@ -246,6 +246,32 @@ function buildEscalationPrompt(config: ClientConfig, initialAnalysis: AnalysisRe
   // Enfocado en los criterios criticos del config
 }
 ```
+
+#### Filtro por tipo de foto
+
+Cada area puede declarar `applicableTo`: los tipos de foto donde aplica
+(`retail_shelf`, `facade`, `condition`, `promotional`, `equipment`, `general`).
+Una foto de fachada no puede juzgar el anaquel: si se juzga contra todas las
+areas, la cobertura de la foto se hunde y el resultado sale `inconclusive`
+pidiendo una repeticion que nadie necesitaba.
+
+`src/lib/engine/photo-type.ts` decide que areas se evaluan. Reglas:
+
+- Un area sin `applicableTo` (o con la lista vacia) aplica a cualquier tipo de
+  foto. Las configuraciones guardadas antes de que existiera el campo siguen
+  funcionando igual.
+- `all` o `*` dentro de `applicableTo` equivalen a no declarar el campo.
+- Si la foto no declara tipo, se evaluan todas las areas (comportamiento previo
+  al filtro).
+- Una foto declarada como `general` ("cualquier otra cosa") no se filtra: un
+  tipo de foto desconocido se juzga contra todas las areas.
+- Si ninguna area declara el tipo de la foto, se evaluan todas: es preferible a
+  un prompt sin areas.
+
+El prompt y el scoring usan la misma seleccion. Si el prompt dejara fuera un
+area y el scoring la esperara, esa area saldria `not_visible` y la foto se iria a
+repeticion. El tipo de foto llega en `photo_type` en `POST /api/analyze` y en
+`options.photoType` de `analyzeWithConfig()`.
 
 #### Ejemplo de prompt generado
 

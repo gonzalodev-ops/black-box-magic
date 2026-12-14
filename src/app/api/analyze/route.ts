@@ -11,6 +11,7 @@ interface AnalyzeRequest {
   mime_type?: string;    // defaults to image/jpeg
   custom_rules?: string; // optional client-specific evaluation rules
   client_id?: string;    // if present, use engine v3 with ClientConfig
+  photo_type?: string;   // optional declared photo type (retail_shelf | facade | …)
 }
 
 export async function POST(request: NextRequest) {
@@ -61,6 +62,15 @@ export async function POST(request: NextRequest) {
 
   const mimeType = body.mime_type || 'image/jpeg';
 
+  // Optional: the photo's own type, declared by whoever took it. When present,
+  // engine v3 evaluates only the areas that apply to that type of photo.
+  if (body.photo_type !== undefined && typeof body.photo_type !== 'string') {
+    return NextResponse.json(
+      { error: 'Invalid field: photo_type must be a string', status: 400 },
+      { status: 400 }
+    );
+  }
+
   // Validate base64 size (rough check — 10MB max)
   const estimatedBytes = (imageBase64.length * 3) / 4;
   if (estimatedBytes > 10 * 1024 * 1024) {
@@ -81,7 +91,9 @@ export async function POST(request: NextRequest) {
         );
       }
 
-      const v3Result = await analyzeWithConfig(imageBase64, mimeType, config, geminiKey);
+      const v3Result = await analyzeWithConfig(imageBase64, mimeType, config, geminiKey, {
+        photoType: body.photo_type,
+      });
 
       return NextResponse.json({
         success: true,

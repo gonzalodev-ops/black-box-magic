@@ -6,6 +6,7 @@ import type {
   Industry,
 } from '@/types/engine';
 import type { ReferenceData } from '@/types/comparison';
+import { selectAreasForPhotoType, type PhotoTypeSelection } from '@/lib/engine/photo-type';
 
 // ─── Industry name mapping ───
 
@@ -96,8 +97,36 @@ function buildScoringInstructions(config: ClientConfig): string {
   }
 }
 
-function buildResponseSchema(config: ClientConfig): string {
-  const areaSchemas = config.evaluationAreas
+/**
+ * Tells the model which kind of photo it is looking at and, when areas were
+ * left out, that it must not evaluate them. Without this the model invents
+ * verdicts for areas that do not apply, and the server has nowhere to put them.
+ */
+function buildPhotoTypeSection(selection: PhotoTypeSelection): string {
+  if (selection.photoType === null) return '';
+
+  const lines = [
+    '## TIPO DE FOTO',
+    '',
+    `La foto se declaró como \`${selection.photoType}\`. En "photoType" reporta exactamente "${selection.photoType}".`,
+  ];
+
+  if (selection.filtered) {
+    const total = selection.areas.length + selection.excludedAreaIds.length;
+    lines.push(
+      '',
+      `Solo se evalúan las áreas que aplican a ese tipo de foto (${selection.areas.length} de ${total}).`,
+      'No evalúes ni devuelvas áreas que no estén en la lista: no aplican a esta foto.',
+    );
+  } else if (selection.reason === 'no_match_fallback') {
+    lines.push('', 'Ninguna área declara ese tipo de foto, así que se evalúan todas.');
+  }
+
+  return lines.join('\n');
+}
+
+function buildResponseSchema(areas: EvaluationArea[]): string {
+  const areaSchemas = areas
     .map((area) => {
       const criteriaSchemas = area.criteria
         .map((criterion) => {
@@ -157,10 +186,23 @@ function buildResponseSchema(config: ClientConfig): string {
  * The LLM is instructed to return raw criterion values only —
  * scoring and escalation evaluation are handled server-side.
  */
-export function buildAnalysisPrompt(config: ClientConfig): string {
-  const industryName = INDUSTRY_NAMES[config.industry];
+export interface AnalysisPromptOptions {
+  /**
+   * Photo type declared by whoever took the photo (retail_shelf, facade, …).
+   * When present, only the areas whose `applicableTo` covers it are evaluated.
+   * Omitted → every area is evaluated, as before this filter existed.
+   */
+  photoType?: string | null;
+}
 
-  const areasSection = config.evaluationAreas
+export function buildAnalysisPrompt(
+  config: ClientConfig,
+  options: AnalysisPromptOptions = {},
+): string {
+  const industryName = INDUSTRY_NAMES[config.industry];
+  const selection = selectAreasForPhotoType(config.evaluationAreas, options.photoType);
+
+  const areasSection = selection.areas
     .map((area, i) => formatArea(area, i))
     .join('\n\n');
 
@@ -172,7 +214,8 @@ export function buildAnalysisPrompt(config: ClientConfig): string {
       : 'No hay reglas de escalación configuradas.';
 
   const scoringInstructions = buildScoringInstructions(config);
-  const responseSchema = buildResponseSchema(config);
+  const responseSchema = buildResponseSchema(selection.areas);
+  const photoTypeSection = buildPhotoTypeSection(selection);
 
   return [
     `Eres un inspector visual experto en la industria de ${industryName}.`,
@@ -185,6 +228,7 @@ export function buildAnalysisPrompt(config: ClientConfig): string {
     '',
     areasSection,
     '',
+    ...(photoTypeSection ? [photoTypeSection, ''] : []),
     buildCriteriaStatesSection(),
     '',
     '## INSTRUCCIONES DE PUNTUACIÓN',

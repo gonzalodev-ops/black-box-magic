@@ -21,6 +21,7 @@
 
 import { analyzeImage } from '@/lib/gemini';
 import { buildAnalysisPrompt } from '@/lib/engine/prompt-builder';
+import { selectAreasForPhotoType } from '@/lib/engine/photo-type';
 import { evaluateEscalation } from '@/lib/engine/escalation';
 import type {
   ClientConfig,
@@ -455,6 +456,17 @@ export function parseRawLLMResponse(
 
 // ─── Public API ───
 
+export interface AnalyzeOptions {
+  /**
+   * Photo type declared by the caller (retail_shelf, facade, …). Only the areas
+   * whose `applicableTo` covers it are evaluated, so the photo is not punished
+   * for criteria it could never show. Omitted → every area, as before.
+   */
+  photoType?: string | null;
+  /** Gemini call timeout in milliseconds. Default 55s. */
+  timeoutMs?: number;
+}
+
 export interface AnalyzeWithConfigResult {
   result: EngineV3Result;
   model: string;
@@ -467,9 +479,14 @@ export async function analyzeWithConfig(
   mimeType: string,
   config: ClientConfig,
   apiKey: string,
-  timeoutMs = 55000,
+  options: AnalyzeOptions = {},
 ): Promise<AnalyzeWithConfigResult> {
-  const prompt = buildAnalysisPrompt(config);
+  const timeoutMs = options.timeoutMs ?? 55000;
+  // The prompt and the scoring must agree on which areas this photo is judged
+  // against: a filtered prompt with unfiltered scoring would score the missing
+  // areas as `not_visible` and send every photo to a retake.
+  const selection = selectAreasForPhotoType(config.evaluationAreas, options.photoType);
+  const prompt = buildAnalysisPrompt(config, { photoType: options.photoType });
   let timeoutId: ReturnType<typeof setTimeout> | undefined;
   try {
     const geminiResult = await Promise.race([
@@ -483,7 +500,7 @@ export async function analyzeWithConfig(
   const rawResponse = parseRawLLMResponse(geminiResult.data, config);
 
   // Score each area server-side
-  const areaResults: AreaResult[] = config.evaluationAreas.map((area) => {
+  const areaResults: AreaResult[] = selection.areas.map((area) => {
     const rawArea = rawResponse.areas.find((a) => a.areaId === area.id);
     const rawCriteria = rawArea?.criteria ?? [];
     const { areaResult } = scoreArea(area, rawCriteria, config.passingScore ?? 70, {

@@ -465,6 +465,12 @@ export interface AnalyzeOptions {
   photoType?: string | null;
   /** Gemini call timeout in milliseconds. Default 55s. */
   timeoutMs?: number;
+  /**
+   * Output token ceiling for the model call. Defaults to the Gemini client's
+   * 8192. A config with dozens of criteria (64 criteria ≈ 4k tokens of JSON)
+   * needs more headroom so the response is not cut mid-JSON.
+   */
+  maxOutputTokens?: number;
 }
 
 export interface AnalyzeWithConfigResult {
@@ -490,7 +496,7 @@ export async function analyzeWithConfig(
   let timeoutId: ReturnType<typeof setTimeout> | undefined;
   try {
     const geminiResult = await Promise.race([
-      analyzeImage(imageBase64, mimeType, prompt, apiKey),
+      analyzeImage(imageBase64, mimeType, prompt, apiKey, options.maxOutputTokens),
       new Promise<never>((_, reject) => {
         timeoutId = setTimeout(() => reject(new Error('Gemini analysis timeout')), timeoutMs);
       }),

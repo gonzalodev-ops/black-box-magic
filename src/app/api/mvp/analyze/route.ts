@@ -115,7 +115,13 @@ export async function POST(request: NextRequest) {
       mimeType,
       MULTILLANTAS_MVP_CONFIG,
       geminiKey,
-      { photoType },
+      {
+        photoType,
+        // 64 criterios en un pase: la respuesta ronda los 4k tokens de JSON y
+        // con el tope de 8k el JSON se puede cortar a media respuesta.
+        maxOutputTokens: 16384,
+        timeoutMs: 55000,
+      },
     );
 
     return NextResponse.json({

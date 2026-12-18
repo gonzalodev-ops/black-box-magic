@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   buildCatalogState,
   buildDecisionQuestions,
+  resolveDecisionVariant,
   runTwoPass,
 } from '@/lib/engine/two-pass';
 import { resolveEngineMode } from '@/lib/engine/analyzer';
@@ -161,6 +162,19 @@ describe('runTwoPass', () => {
     await expect(
       runTwoPass('AAAA', 'image/jpeg', MULTILLANTAS_MVP_CONFIG, { apiKey: 'test-key', timeoutMs: 2000 }),
     ).rejects.toThrow(/OpenRouter API error \(400\)/);
+  });
+});
+
+describe('resolveDecisionVariant', () => {
+  it('elige la variante por familia de modelo y deja forzarla por entorno', () => {
+    const original = process.env.BBM_DECISION_PROMPT;
+    delete process.env.BBM_DECISION_PROMPT;
+    expect(resolveDecisionVariant('typesafe/jev-1.16')).toBe('jev');
+    expect(resolveDecisionVariant('google/gemini-decision-2')).toBe('gemini');
+    process.env.BBM_DECISION_PROMPT = 'gemini';
+    expect(resolveDecisionVariant('typesafe/jev-1.16')).toBe('gemini');
+    if (original === undefined) delete process.env.BBM_DECISION_PROMPT;
+    else process.env.BBM_DECISION_PROMPT = original;
   });
 });
 

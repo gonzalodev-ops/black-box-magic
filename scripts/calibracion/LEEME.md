@@ -45,25 +45,44 @@ personal en mostrador, llantas fuera de lugar, bahías despejadas y precio de
 servicios. En una toma general la zona se ve de lejos y las dos lecturas son
 defendibles; contarlos como acierto o como invención sería inventar precisión.
 
-## Resultado (18-dic-2026, Jev 1.16, 30 fotos, 64 preguntas por foto)
+## Resultado (18-dic-2026, Jev 1.16, 30 fotos, 64 preguntas por foto, 3 corridas por versión)
 
-| Versión | Acuerdo visibles | Inventos | Ciegos | Global |
-|---|---|---|---|---|
-| v1 prompt actual | 75.4 % | 42 | 27 | 82.4 % |
-| v2 reglas de evidencia | 76.6 % | 45 | 24 | 83.0 % |
-| v3 anclaje de zonas | 79.5 % | 86 | 19 | 80.7 % |
-| v4 zonas sin castigar ausencia | 76.0 % | 41 | 26 | 83.4 % |
-| v5 ancla de zona en la pregunta | 77.8 % | 51 | 22 | 83.5 % |
-| v6 v5 + regla anti invención | 77.8 % | 51 | 23 | 82.7 % |
-| final (v4 en el código) | 76.3–76.9 % | 36–41 | 23–24 | 83.4–83.7 % |
+Promedio de tres corridas, con el rango entre corridas entre corchetes. Todas
+las versiones se midieron contra la misma verdad corregida y con el mismo
+catálogo; lo único que cambia es el bloque de reglas.
 
-La misma versión repetida varía ±0.6 puntos de acuerdo y ±3 inventos, así que
-ninguna de esas diferencias es señal. **El prompt no movió la aguja.**
+| Versión | Acuerdo en visibles | Fallas inventadas | Ciegos |
+|---|---|---|---|
+| v1 prompt actual | 76.9 % [76.3–77.5] | 47.0 [46–48] | 25.7 [25–27] |
+| v2 reglas de evidencia | 76.5 % [75.7–76.9] | 38.7 [38–40] | 24.7 [24–25] |
+| v3 anclaje de zonas | 80.7 % [79.9–81.7] | 87.0 [86–88] | 17.7 [17–19] |
+| v4 zonas sin castigar ausencia | 77.7 % [76.3–79.9] | 38.7 [37–41] | 23.3 [21–25] |
+| v6 v4 + regla anti invención | 77.1 % [76.9–77.5] | 35.0 [32–37] | 24.7 [24–25] |
+| v6 en el código (esta rama) | 76.9 % [76.3–77.5] | 38.7 [36–41] | 24.7 [24–25] |
+| solo el área de la foto | 72.5 % [72.0–73.5] | 1.3 [0–2] | 20.7 [20–21] |
 
-Restringir las preguntas al área de la foto sí cambia el perfil: inventos de
-36–41 a 1, y el acuerdo en visibles baja a 73.5 %. O sea, acotar el alcance
-quita las fallas inventadas y no mejora el juicio criterio por criterio.
-Prefijar la zona en la pregunta no cambia nada (74.3 % y 38 inventos).
+Qué sostienen los números:
+
+- **El acierto en criterios visibles no se mueve con el prompt.** Todas las
+  versiones razonables caen entre 76.5 % y 77.7 %, y la dispersión entre
+  corridas es de ±0.5 a ±1.5 puntos. La excepción es v3 (80.7 %), que compra ese
+  punto y medio inventando el doble.
+- **Las fallas inventadas sí bajan, y de forma medible.** De 47 [46–48] en el
+  prompt actual a 35–39 en las versiones con regla anti invención: entre 18 % y
+  25 % menos, con rangos que no se cruzan.
+- **Acotar por área es otra palanca, no la misma.** Juzgando solo el área de la
+  foto las fallas inventadas caen a 1.3, a cambio de 4.4 puntos de acierto.
+
+## Qué es y qué no es este set
+
+Es un set sintético de 30 fotos, tres por área, generadas para probar el
+mecanismo: que el motor juzgue lo que la foto muestra, no invente en lo que no
+muestra y no castigue lo que no se ve. **No es una validación para Multi
+Llantas.** Las fotos no salen de sus sucursales, los defectos los inyecté yo y
+la verdad de referencia la escribí yo revisando cada imagen. Sirve para comparar
+versiones del prompt y modelos entre sí, no para prometerle al cliente un nivel
+de acierto en su operación. Para eso hace falta un set con fotos reales de sus
+sucursales y su propia revisión.
 
 ## Por qué falla donde falla
 

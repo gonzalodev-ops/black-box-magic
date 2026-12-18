@@ -158,3 +158,31 @@ Las áreas de la rúbrica no son zonas: son atributos de una misma zona. Una fot
 de torres es exhibición y precios a la vez. Por eso elegir una sola área pierde
 criterios que la rúbrica quiere juzgar en esa foto, y un error de clasificación
 pierde el área completa. Con este catálogo el selector no se puede quitar.
+
+## Agregación por visita (18-dic, tercera tanda)
+
+Una visita puede traer varias fotos del mismo punto de venta. Cada foto se
+juzga con el motor en dos pasadas y los veredictos se juntan criterio por
+criterio: una falla en cualquier foto manda; si ninguna falla y alguna cumple,
+cumple; solo queda "no se ve" cuando ninguna foto lo muestra. El puntaje se
+calcula una sola vez sobre lo agregado, con las mismas reglas de `scoreArea` y
+`calculateGlobalScore`.
+
+Medición: el set de 30 fotos agrupado en 10 visitas de 3 fotos por área, tres
+corridas.
+
+| Métrica | Por foto | Por visita |
+|---|---|---|
+| Criterios en "no se ve" dentro del área | 2.2 por foto | 1.3 por visita (−42 %) |
+| Casos sin puntaje | 3 de 30 fotos | 0 de 10 visitas |
+| Acuerdo en criterios visibles | 77.2 % | 77.1 % |
+
+La agregación sí resuelve lo que se buscaba: quita el "sin puntaje" de la
+página y recupera cuatro de cada diez criterios que una sola toma dejaba en "no
+se ve". No mejora el acuerdo, y era de esperarse: juntar fotos no corrige un
+veredicto equivocado, solo evita el "no se ve" cuando otra toma sí muestra el
+criterio.
+
+Código: `src/lib/engine/visit-aggregation.ts` (agregación y `analyzeVisit`),
+`src/app/api/mvp/analyze-visit/route.ts` (endpoint de 1 a 5 fotos) y
+`src/lib/engine/__tests__/visit-aggregation.test.ts`.

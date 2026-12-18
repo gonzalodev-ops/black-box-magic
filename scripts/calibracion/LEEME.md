@@ -141,3 +141,20 @@ piso de venta) y los criterios transversales (iluminación, sucursal) viven
 dentro de servicio y registro, así que se pierden cuando esa área no se
 clasifica. Antes de quitar el selector hay que sacar esos criterios a un grupo
 transversal y desambiguar los pares que se confunden.
+
+## Clasificador de una sola área (prueba equivalente al selector)
+
+Con `--top-area` el clasificador devuelve una sola área (la más probable) y el
+motor filtra igual que el selector manual.
+
+- Exactitud de la primera opción: **18/30 (60 %)**, igual en tres corridas.
+- Errores, todos hacia la zona física grande: precios y POP → exhibición (5),
+  pintura → taller (2), bodega → exhibición (2), servicio → limpieza (3).
+- Punta a punta: 34.4 % de acuerdo [33.9–35.6], 8.0 inventos, 103.3 ciegos.
+  Contra 72.5 % / 1.3 del selector con el área correcta y 76.9 % / 38.7 de
+  juzgar las 64.
+
+Las áreas de la rúbrica no son zonas: son atributos de una misma zona. Una foto
+de torres es exhibición y precios a la vez. Por eso elegir una sola área pierde
+criterios que la rúbrica quiere juzgar en esa foto, y un error de clasificación
+pierde el área completa. Con este catálogo el selector no se puede quitar.

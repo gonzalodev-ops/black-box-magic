@@ -98,6 +98,7 @@ async function main() {
   const soloArea = opts['solo-area'] === 'true';
   const conZona = opts.zona === 'true';
   const autoArea = opts['auto-area'] === 'true';
+  const topArea = opts['top-area'] === 'true';
   const umbral = Number(opts.umbral ?? 0.5);
   const clasificacion: Array<{ foto: string; real: string; predichas: string[]; acierto: boolean; confianza: number; costo: number }> = [];
   const areaDeCriterio = new Map<string, string>();
@@ -134,21 +135,23 @@ async function main() {
       const dataUrlFoto = `data:image/png;base64,${bytes.toString('base64')}`;
       let areaFoto = areas.filter((a) => a.id === foto.area);
       let costoClasificacion = 0;
-      if (autoArea) {
-        const clas = await classifyPhotoAreas(dataUrlFoto, { apiKey, model, areas, umbral });
+      if (autoArea || topArea) {
+        // Con --top-area se pide la lista completa (umbral 0) y se toma la más
+        // probable: una sola área, igual que el selector manual.
+        const clas = await classifyPhotoAreas(dataUrlFoto, { apiKey, model, areas, umbral: topArea ? 0 : umbral });
         costoClasificacion = clas.usage.costUsd ?? 0;
-        areaFoto = areas.filter((a) => clas.areaIds.includes(a.id));
+        areaFoto = areas.filter((a) => (topArea ? a.id === clas.areaIds[0] : clas.areaIds.includes(a.id)));
         if (areaFoto.length === 0) areaFoto = areas;
         clasificacion.push({
           foto: foto.id,
           real: foto.area,
-          predichas: clas.areaIds,
-          acierto: clas.areaIds.includes(foto.area),
+          predichas: topArea ? clas.areaIds.slice(0, 1) : clas.areaIds,
+          acierto: topArea ? clas.areaIds[0] === foto.area : clas.areaIds.includes(foto.area),
           confianza: Math.max(...Object.values(clas.probabilities)),
           costo: costoClasificacion,
         });
       }
-      const acotado = soloArea || autoArea;
+      const acotado = soloArea || autoArea || topArea;
       const stateFoto = acotado ? buildCatalogState(areaFoto, variant) : state;
       const base = acotado ? buildDecisionQuestions(areaFoto, variant) : questions;
       const preguntasFoto = conZona ? conZonaPrefijo(base) : base;
@@ -185,6 +188,7 @@ async function main() {
       porFoto.push({
         id: foto.id,
         costoClasificacion,
+        areaClasificada: areaFoto.map((a) => a.id),
         area: foto.area,
         ms: Date.now() - startedAt,
         usage: result.usage,

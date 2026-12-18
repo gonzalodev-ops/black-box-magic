@@ -1,0 +1,354 @@
+/**
+ * Engine v3 — Two-pass analysis (decision + description)
+ *
+ * Splits the single Gemini call into two cheaper calls:
+ *
+ * 1. **Decision pass** (`google/gemini-decision-1` or `-2` over OpenRouter):
+ *    the photo and the whole catalog go in once, and every criterion is one
+ *    typed `choice` question — `cumple` / `no_cumple` / `no_se_ve`. The model
+ *    returns verdicts only, no prose.
+ * 2. **Description pass** (`openai/gpt-6-luna` over OpenRouter): gets the same
+ *    photo plus the verdicts and writes one line, in Spanish, only for the
+ *    criteria that failed. A criterion that passed or that the photo does not
+ *    show gets no text at all, so nothing is paid for lines nobody reads.
+ *
+ * The output is the same `RawLLMResponse` the single-pass engine produces, so
+ * `scoreArea` / `calculateGlobalScore` keep deciding the numbers and the page
+ * contract does not change.
+ */
+
+import { callChat, callDecisions, type ChatContentPart, type DecisionQuestion } from '@/lib/engine/openrouter';
+import { selectAreasForPhotoType } from '@/lib/engine/photo-type';
+import type {
+  ClientConfig,
+  CriterionStatus,
+  EvaluationArea,
+  RawLLMResponse,
+  RawLLMCriterionResult,
+} from '@/types/engine';
+
+export const DEFAULT_DECISION_MODEL = 'google/gemini-decision-1';
+export const DEFAULT_DESCRIBE_MODEL = 'openai/gpt-6-luna';
+
+/** Verdict wording sent to the decision model, per question. */
+const VERDICT_CRITERIA: Record<string, string> = {
+  cumple: 'La foto muestra evidencia clara de que el criterio SÍ se cumple.',
+  no_cumple: 'La foto muestra evidencia clara de que el criterio NO se cumple.',
+  no_se_ve:
+    'La foto no permite juzgar el criterio: está fuera de cuadro, tapado, borroso, muy lejos, oscuro o recortado. No es una falla.',
+};
+
+export interface TwoPassOptions {
+  /** Declared photo type; filters the areas the photo is judged against. */
+  photoType?: string | null;
+  apiKey: string;
+  decisionModel?: string;
+  describeModel?: string;
+  /** `none` turns reasoning off for the description pass. Default `none`. */
+  reasoningEffort?: 'none' | 'low' | 'medium' | 'high';
+  timeoutMs?: number;
+}
+
+export interface TwoPassResult {
+  rawResponse: RawLLMResponse;
+  model: string;
+  tokens: { input: number; output: number; total: number };
+  processingTimeMs: number;
+  /** Exact credits charged by OpenRouter, when reported. */
+  costUsd: number;
+  decisionModel: string;
+  describeModel: string;
+}
+
+// ─── Catalog text (shared input) ───
+
+/**
+ * The catalog goes in once, as `state`, for the whole request: repeating it
+ * inside each of the 64 questions would multiply the input tokens.
+ */
+export function buildCatalogState(areas: EvaluationArea[]): string {
+  const lines: string[] = [
+    'Vas a juzgar una foto de un punto de venta contra un catálogo de criterios.',
+    '',
+    'Cada criterio se juzga con uno de tres veredictos:',
+    '- `cumple`: la foto muestra evidencia clara de que se cumple.',
+    '- `no_cumple`: la foto muestra el defecto con claridad. Exige ver el problema: la falta de evidencia NO es un no_cumple.',
+    '- `no_se_ve`: la foto no muestra la zona u objeto del criterio, o no permite juzgarlo (fuera de cuadro, tapado, borroso, oscuro, recortado). No es una falla.',
+    '',
+    'Regla que manda sobre las demás: una foto de un punto de venta solo cubre una parte del local. Si el criterio habla de algo que esta foto no muestra —otra zona, otro mueble, otra pared, el personal, un documento—, el veredicto es `no_se_ve`, aunque en la foto se vea desorden o suciedad en otra parte.',
+    '',
+    'No adivines y no castigues por lo que no se ve: `no_cumple` solo cuando el defecto está a la vista.',
+    '',
+    '## CATÁLOGO',
+  ];
+
+  areas.forEach((area, areaIndex) => {
+    lines.push('', `${areaIndex + 1}. ${area.name}`, `   ${area.description}`);
+    area.criteria.forEach((criterion, criterionIndex) => {
+      const critical = criterion.critical ? ' [CRÍTICO]' : '';
+      lines.push(
+        `   ${areaIndex + 1}.${criterionIndex + 1} ${criterion.name}${critical}: ${criterion.description}`,
+      );
+    });
+  });
+
+  return lines.join('\n');
+}
+
+/** One `choice` question per criterion, keyed by criterion id. */
+export function buildDecisionQuestions(areas: EvaluationArea[]): DecisionQuestion[] {
+  return areas.flatMap((area) =>
+    area.criteria.map((criterion) => ({
+      id: criterion.id,
+      instructions: `En la foto del punto de venta, ¿se cumple el criterio "${criterion.name}" del área "${area.name}"? ${criterion.description} Si la foto no muestra lo necesario para juzgarlo, responde no_se_ve.`,
+      criteria: VERDICT_CRITERIA,
+    })),
+  );
+}
+
+const CHOICE_TO_STATUS: Record<string, CriterionStatus> = {
+  cumple: 'pass',
+  no_cumple: 'fail',
+  no_se_ve: 'not_visible',
+};
+
+/** `true` / `false` / `null`, matching what the single-pass parser produces. */
+const STATUS_TO_RAW_VALUE: Record<CriterionStatus, boolean | null> = {
+  pass: true,
+  fail: false,
+  not_visible: null,
+};
+
+function normalizeChoice(choice: string | null): CriterionStatus {
+  if (!choice) return 'not_visible';
+  const token = choice.trim().toLowerCase().replace(/[\s-]+/g, '_');
+  return CHOICE_TO_STATUS[token] ?? 'not_visible';
+}
+
+// ─── Description pass ───
+
+export function buildDescriptionPrompt(
+  config: ClientConfig,
+  areas: EvaluationArea[],
+  failures: Array<{ areaId: string; criterionId: string; name: string; description: string }>,
+): string {
+  const lines = [
+    'Eres un inspector visual de puntos de venta. Recibes una foto y la lista de criterios que NO se cumplen en ella.',
+    '',
+    'Para cada criterio escribe UNA sola línea en español (Latinoamérica), máximo 20 palabras, que diga qué se ve en la foto y por qué no cumple.',
+    '',
+    'Reglas:',
+    '- Describe solo lo que se ve en la foto. No inventes objetos, olores, medidas ni causas que la foto no muestre.',
+    '- No repitas el nombre del criterio ni empieces con "El criterio". Ve directo a lo que se ve.',
+    '- Si la foto no alcanza para explicar la falla, escribe qué falta ver.',
+    '- Nada de recomendaciones ni de pasos a seguir.',
+    '',
+    `Cliente: ${config.clientName}.`,
+    '',
+    'Criterios que no cumplen:',
+  ];
+
+  for (const failure of failures) {
+    const area = areas.find((a) => a.id === failure.areaId);
+    lines.push(
+      `- id: ${failure.criterionId} | área: ${area?.name ?? failure.areaId} | criterio: ${failure.name} | qué pide: ${failure.description}`,
+    );
+  }
+
+  lines.push(
+    '',
+    'Responde SOLO con este JSON, sin markdown:',
+    '{"descripciones": {"<id>": "<una línea>"}}',
+  );
+
+  return lines.join('\n');
+}
+
+export function parseDescriptions(text: string): Record<string, string> {
+  const cleaned = text
+    .trim()
+    .replace(/^```(?:json)?/i, '')
+    .replace(/```$/, '')
+    .trim();
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(cleaned);
+  } catch {
+    return {};
+  }
+
+  const container = parsed as { descripciones?: unknown; descriptions?: unknown };
+  const map = (container.descripciones ?? container.descriptions) as
+    | Record<string, unknown>
+    | undefined;
+  if (!map || typeof map !== 'object') return {};
+
+  const out: Record<string, string> = {};
+  for (const [id, value] of Object.entries(map)) {
+    if (typeof value !== 'string') continue;
+    const line = value.replace(/\s+/g, ' ').trim();
+    if (line.length === 0) continue;
+    out[id] = line.length > 240 ? `${line.slice(0, 237)}…` : line;
+  }
+  return out;
+}
+
+// ─── Orchestration ───
+
+export async function runTwoPass(
+  imageBase64: string,
+  mimeType: string,
+  config: ClientConfig,
+  options: TwoPassOptions,
+): Promise<TwoPassResult> {
+  const startedAt = Date.now();
+  const decisionModel = options.decisionModel ?? DEFAULT_DECISION_MODEL;
+  const describeModel = options.describeModel ?? DEFAULT_DESCRIBE_MODEL;
+  const timeoutMs = options.timeoutMs ?? 45000;
+
+  const selection = selectAreasForPhotoType(config.evaluationAreas, options.photoType);
+  const dataUrl = `data:${mimeType};base64,${imageBase64}`;
+
+  // 1. Decision pass — verdicts only.
+  const decision = await callDecisions({
+    apiKey: options.apiKey,
+    model: decisionModel,
+    // The catalog travels as a plain string part, the shape the Decisions API
+    // documents for inline state.
+    state: [buildCatalogState(selection.areas), { type: 'image_url', image_url: { url: dataUrl } }],
+    questions: buildDecisionQuestions(selection.areas),
+    timeoutMs,
+  });
+
+  const byCriterion = new Map(decision.answers.map((answer) => [answer.questionId, answer]));
+
+  const areaEntries = selection.areas.map((area) => ({
+    areaId: area.id,
+    criteria: area.criteria.map((criterion) => {
+      const answer = byCriterion.get(criterion.id);
+      const status = normalizeChoice(answer?.choice ?? null);
+      const result: RawLLMCriterionResult = {
+        criterionId: criterion.id,
+        rawValue: STATUS_TO_RAW_VALUE[status],
+        status,
+      };
+      return result;
+    }),
+  }));
+
+  // 2. Description pass — only what failed.
+  const failures = selection.areas.flatMap((area) =>
+    area.criteria
+      .filter((criterion) => {
+        const answer = byCriterion.get(criterion.id);
+        return normalizeChoice(answer?.choice ?? null) === 'fail';
+      })
+      .map((criterion) => ({
+        areaId: area.id,
+        criterionId: criterion.id,
+        name: criterion.name,
+        description: criterion.description,
+      })),
+  );
+
+  let describeUsage = { input: 0, output: 0, total: 0, costUsd: 0 };
+  let describeModelUsed = describeModel;
+
+  if (failures.length > 0) {
+    const content: ChatContentPart[] = [
+      { type: 'text', text: buildDescriptionPrompt(config, selection.areas, failures) },
+      { type: 'image_url', image_url: { url: dataUrl } },
+    ];
+
+    try {
+      const description = await callChat({
+        apiKey: options.apiKey,
+        model: describeModel,
+        messages: [
+          {
+            role: 'system',
+            content:
+              'Escribes descripciones cortas de hallazgos en fotos de puntos de venta. Nunca describes algo que la foto no muestra.',
+          },
+          { role: 'user', content },
+        ],
+        reasoningEffort: options.reasoningEffort ?? 'none',
+        maxTokens: 1200,
+        timeoutMs,
+      });
+
+      describeModelUsed = description.model;
+      describeUsage = {
+        input: description.usage.input,
+        output: description.usage.output,
+        total: description.usage.total,
+        costUsd: description.usage.costUsd ?? 0,
+      };
+
+      const descriptions = parseDescriptions(description.text);
+      for (const areaEntry of areaEntries) {
+        for (const criterion of areaEntry.criteria) {
+          if (criterion.status !== 'fail') continue;
+          const text = descriptions[criterion.criterionId];
+          if (text) criterion.failureReason = text;
+        }
+      }
+    } catch (error) {
+      // The verdicts are the product; a missing description must not throw
+      // them away. The route logs it and the page shows the criterion with no
+      // explanation.
+      console.error(
+        'Two-pass description failed:',
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+  }
+
+  const counts = countStatuses(areaEntries);
+
+  return {
+    rawResponse: {
+      photoType: options.photoType ?? undefined,
+      summary: buildSummary(counts, areaEntries, selection.areas),
+      areas: areaEntries,
+    },
+    model: `${decisionModel}+${describeModelUsed}`,
+    tokens: {
+      input: decision.usage.input + describeUsage.input,
+      output: decision.usage.output + describeUsage.output,
+      total: decision.usage.total + describeUsage.total,
+    },
+    processingTimeMs: Date.now() - startedAt,
+    costUsd: (decision.usage.costUsd ?? 0) + (describeUsage.costUsd ?? 0),
+    decisionModel,
+    describeModel: describeModelUsed,
+  };
+}
+
+function countStatuses(
+  areas: Array<{ criteria: RawLLMCriterionResult[] }>,
+): Record<CriterionStatus, number> {
+  const counts: Record<CriterionStatus, number> = { pass: 0, fail: 0, not_visible: 0 };
+  for (const area of areas) {
+    for (const criterion of area.criteria) {
+      counts[criterion.status ?? 'not_visible'] += 1;
+    }
+  }
+  return counts;
+}
+
+function buildSummary(
+  counts: Record<CriterionStatus, number>,
+  areas: Array<{ criteria: RawLLMCriterionResult[] }>,
+  selection: EvaluationArea[],
+): string {
+  const total = areas.reduce((sum, area) => sum + area.criteria.length, 0);
+  const parts = [
+    `Se evaluaron ${total} criterios de ${selection.length} áreas: ${counts.pass} cumplen, ${counts.fail} no cumplen y ${counts.not_visible} no se ven en la foto.`,
+  ];
+  if (counts.not_visible > 0) {
+    parts.push('Los criterios que no se ven no cuentan ni a favor ni en contra; la foto tendría que repetirse para juzgarlos.');
+  }
+  return parts.join(' ');
+}

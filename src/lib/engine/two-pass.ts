@@ -102,12 +102,15 @@ export function buildCatalogState(
           '4. Si la zona aparece pero el objeto del criterio no se distingue, es `no_se_ve`. Solo es `no_cumple` por ausencia cuando el criterio pide que ese objeto esté ahí y el lugar donde va está completo en cuadro (el extintor en su pared, el precio en la torre); si el lugar podría estar en otra pared o en otra torre fuera de cuadro, es `no_se_ve`.',
           '5. Un criterio que pide un dato que la foto no puede dar (sistema, visita, set completo de fotos, metadato de la captura) es `no_se_ve` siempre.',
           '6. Juzga cada criterio por separado y con la evidencia de su objeto, no por el ambiente general.',
+          '7. Antes de responder `no_cumple`, confirma que el objeto del criterio está en cuadro. Si no lo ves, la respuesta es `no_se_ve`. Una falla sin objeto visible es una invención y es el peor error posible en este trabajo.',
+          '8. Si el criterio habla de una torre, un mueble, una pared o una bahía concreta, juzga solo la que está en cuadro; no supongas cómo están las demás.',
           '',
           'No confundas objetos parecidos:',
           '- La etiqueta de medida de la llanta (205/55 R16) no es un precio. Un precio es un importe en pesos.',
           '- La manta de campaña es el vinil promocional del mes; el POP son carteles y pósters en pared o mostrador; la manta de promociones es la lona de promociones de la tienda.',
           '- "POP presente" es que exista material de la campaña; "POP bien instalado" es que esté plano, derecho y completo.',
           '- Una torre con etiqueta de marca y medida no prueba que el precio esté exhibido.',
+          '## CATÁLOGO',
         ]
       : [
           'Vas a juzgar una foto de un punto de venta contra un catálogo de criterios.',

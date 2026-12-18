@@ -186,3 +186,24 @@ criterio.
 Código: `src/lib/engine/visit-aggregation.ts` (agregación y `analyzeVisit`),
 `src/app/api/mvp/analyze-visit/route.ts` (endpoint de 1 a 5 fotos) y
 `src/lib/engine/__tests__/visit-aggregation.test.ts`.
+
+## Motor de hoy contra la verdad del set (18-dic, cuarta tanda)
+
+Motor desplegado: una sola pasada con `google/gemini-3.1-flash-lite-preview`,
+mismo prompt (`buildAnalysisPrompt`) y mismo parser. La llamada va por OpenRouter
+porque la llave de Google AI no está en este entorno; el costo es el que reporta
+OpenRouter. Tres corridas sobre las 30 fotos.
+
+| Métrica | Hoy (Gemini flash lite, 1 pasada) | Nuevo (Jev + Luna, 2 pasadas) |
+|---|---|---|
+| Acuerdo en criterios visibles | 79.9 % [78.1–81.7] | 76.9 % [76.3–77.5] |
+| Fallas inventadas | 28.7 [24–33] | 38.7 [36–41] |
+| Criterios visibles en "no se ve" | 17.0 [15–18] | 24.7 [24–25] |
+| Defectos reales que deja pasar | 15.3 [15–16] | 2.7 [2–3] |
+| Falsos no_cumple sobre algo que cumple | 1.7 [1–3] | 11.7 [11–12] |
+| Costo por foto | $0.00482 | $0.00037 |
+| Tiempo por foto | 3.2 s | 0.6 s |
+
+Nuevo contra hoy: coinciden en 79.6 % de los 1,800 criterios. La diferencia es
+direccional: hoy dice "cumple" y el nuevo dice "no se ve" en 259 criterios, y
+"no cumple" en 44. El motor de hoy es más indulgente; el nuevo, más estricto.

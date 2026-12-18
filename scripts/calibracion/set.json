@@ -1,0 +1,537 @@
+{
+ "version": 1,
+ "descripcion": "Set de calibración sintético para el paso de decisión (Multi Llantas, 64 criterios).",
+ "fotos": [
+  {
+   "id": "cal-01",
+   "area": "fachada_identidad",
+   "photo_type": "facade",
+   "prompt": "Photorealistic smartphone photo taken by a store auditor in a Mexican tire shop called 'MULTI LLANTAS NIETO', blue and red corporate colors, brands Michelin, BFGoodrich and Uniroyal. Natural daylight, slightly imperfect handheld framing, realistic detail, no text overlays, no watermarks. Straight-on exterior shot from the sidewalk of the shop front at midday. The large sign reads 'MULTI LLANTAS NIETO' in complete blue and red letters, all letters present and the sign lit. Facade panels clean and undamaged. A taut vinyl banner reads 'PROMOCION DICIEMBRE'. The driveway and parking area in front are completely clear. A 'MICHELIN CAR SERVICE' plaque is mounted next to the door. A small clean sign next to the door shows opening hours and a phone number, easily readable. Two red and blue feather flags stand upright beside the entrance.",
+   "visibles": {
+    "rotulo_principal": "cumple",
+    "fachada_limpia": "cumple",
+    "manta_campana_vigente": "cumple",
+    "accesos_despejados": "cumple",
+    "identidad_programa": "cumple",
+    "horario_telefono": "cumple",
+    "banderolas": "cumple",
+    "iluminacion_suficiente": "cumple"
+   },
+   "defects": []
+  },
+  {
+   "id": "cal-02",
+   "area": "fachada_identidad",
+   "photo_type": "facade",
+   "prompt": "Photorealistic smartphone photo taken by a store auditor in a Mexican tire shop called 'MULTI LLANTAS NIETO', blue and red corporate colors, brands Michelin, BFGoodrich and Uniroyal. Natural daylight, slightly imperfect handheld framing, realistic detail, no text overlays, no watermarks. Exterior shot of the shop front. The big sign is damaged: two letters are missing so it reads 'MULTI LLANTAS NIE_O' with a dark gap where letters fell off, and one letter hangs crooked. The campaign banner over the entrance is torn at one corner and has bubbles and wrinkles. Two feather flags lie knocked over flat on the ground. A tall stack of loose tires sits right in the middle of the entrance driveway, blocking the way in. The facade panels themselves are clean, the Michelin plaque is in place and the hours sign is readable.",
+   "visibles": {
+    "rotulo_principal": "no_cumple",
+    "manta_campana_vigente": "no_cumple",
+    "banderolas": "no_cumple",
+    "accesos_despejados": "no_cumple",
+    "fachada_limpia": "cumple",
+    "horario_telefono": "cumple",
+    "iluminacion_suficiente": "cumple"
+   },
+   "defects": [
+    "rotulo_principal",
+    "manta_campana_vigente",
+    "banderolas",
+    "accesos_despejados"
+   ]
+  },
+  {
+   "id": "cal-03",
+   "area": "fachada_identidad",
+   "photo_type": "facade",
+   "prompt": "Photorealistic smartphone photo taken by a store auditor in a Mexican tire shop called 'MULTI LLANTAS NIETO', blue and red corporate colors, brands Michelin, BFGoodrich and Uniroyal. Natural daylight, slightly imperfect handheld framing, realistic detail, no text overlays, no watermarks. Exterior shot of the shop front from an angle. Blue spray-paint graffiti covers the lower half of the white facade panels and three black garbage bags lean against the wall. The hours and phone sign next to the door is present but so sun-faded that the numbers can no longer be read. The main sign is complete and lit, the December banner is taut, the entrance is clear and the feather flags stand upright.",
+   "visibles": {
+    "fachada_limpia": "no_cumple",
+    "horario_telefono": "no_cumple",
+    "rotulo_principal": "cumple",
+    "manta_campana_vigente": "cumple",
+    "accesos_despejados": "cumple",
+    "banderolas": "cumple",
+    "iluminacion_suficiente": "cumple"
+   },
+   "defects": [
+    "fachada_limpia",
+    "horario_telefono"
+   ]
+  },
+  {
+   "id": "cal-04",
+   "area": "exhibicion_surtido",
+   "photo_type": "retail_shelf",
+   "prompt": "Photorealistic smartphone photo taken by a store auditor in a Mexican tire shop called 'MULTI LLANTAS NIETO', blue and red corporate colors, brands Michelin, BFGoodrich and Uniroyal. Natural daylight, slightly imperfect handheld framing, realistic detail, no text overlays, no watermarks. Interior sales floor shot. Neat vertical towers of tires, each tower a single size with a size label on top, perfectly aligned and stable. Michelin tires are at the front at eye level; BFGoodrich and Uniroyal towers are also visible. Several different sizes are displayed. A rim and accessory display with price cards stands to the right. A cutaway tire showing the tread layers sits on a stand in the middle. Aisle floor is completely clear of loose tires.",
+   "visibles": {
+    "torres_alineadas": "cumple",
+    "separacion_medida_marca": "cumple",
+    "tres_marcas_piso": "cumple",
+    "linea_premium_visible": "cumple",
+    "profundidad_surtido": "cumple",
+    "sin_llantas_fuera_lugar": "cumple",
+    "rines_accesorios": "cumple",
+    "corte_tecnico": "cumple",
+    "iluminacion_suficiente": "cumple",
+    "precio_visible_torre": "no_cumple"
+   },
+   "defects": []
+  },
+  {
+   "id": "cal-05",
+   "area": "exhibicion_surtido",
+   "photo_type": "retail_shelf",
+   "prompt": "Photorealistic smartphone photo taken by a store auditor in a Mexican tire shop called 'MULTI LLANTAS NIETO', blue and red corporate colors, brands Michelin, BFGoodrich and Uniroyal. Natural daylight, slightly imperfect handheld framing, realistic detail, no text overlays, no watermarks. Interior sales floor shot. The tire towers are in bad shape: one tower leans noticeably to the side and another has collapsed with tires rolled out onto the floor. Inside one tower, Michelin and BFGoodrich tires of different sizes are mixed together. Several loose tires lie in the middle of the walking aisle. The rim display and the cutaway tire stand are still in place and the three brands are present on the floor.",
+   "visibles": {
+    "torres_alineadas": "no_cumple",
+    "separacion_medida_marca": "no_cumple",
+    "sin_llantas_fuera_lugar": "no_cumple",
+    "tres_marcas_piso": "cumple",
+    "linea_premium_visible": "cumple",
+    "profundidad_surtido": "cumple",
+    "rines_accesorios": "cumple",
+    "corte_tecnico": "cumple",
+    "iluminacion_suficiente": "cumple",
+    "precio_visible_torre": "no_cumple"
+   },
+   "defects": [
+    "torres_alineadas",
+    "separacion_medida_marca",
+    "sin_llantas_fuera_lugar"
+   ]
+  },
+  {
+   "id": "cal-06",
+   "area": "exhibicion_surtido",
+   "photo_type": "retail_shelf",
+   "prompt": "Photorealistic smartphone photo taken by a store auditor in a Mexican tire shop called 'MULTI LLANTAS NIETO', blue and red corporate colors, brands Michelin, BFGoodrich and Uniroyal. Natural daylight, slightly imperfect handheld framing, realistic detail, no text overlays, no watermarks. Interior sales floor shot showing the whole display area. The towers are tidy and aligned and every tower holds a single size, but only BFGoodrich and Uniroyal tires are on display: no Michelin tires anywhere in the front row or at eye level. There is no cutaway tire display and no rim or accessory display in the sales floor. No loose tires in the aisle.",
+   "visibles": {
+    "linea_premium_visible": "no_cumple",
+    "corte_tecnico": "no_cumple",
+    "rines_accesorios": "no_cumple",
+    "torres_alineadas": "cumple",
+    "separacion_medida_marca": "cumple",
+    "profundidad_surtido": "cumple",
+    "sin_llantas_fuera_lugar": "cumple",
+    "iluminacion_suficiente": "cumple"
+   },
+   "defects": [
+    "linea_premium_visible",
+    "corte_tecnico",
+    "rines_accesorios"
+   ]
+  },
+  {
+   "id": "cal-07",
+   "area": "precios_etiquetado",
+   "photo_type": "retail_shelf",
+   "prompt": "Photorealistic smartphone photo taken by a store auditor in a Mexican tire shop called 'MULTI LLANTAS NIETO', blue and red corporate colors, brands Michelin, BFGoodrich and Uniroyal. Natural daylight, slightly imperfect handheld framing, realistic detail, no text overlays, no watermarks. Close interior shot of three tire towers with price cards. Each tower has a clean printed price card with a legible price in pesos. Each card shows the size and model that matches the tires stacked under it. All cards are current, no crossed-out or handwritten prices. Behind the towers a printed board lists workshop service prices for alignment, balancing and mounting. A promotional sign states its validity dates and restrictions.",
+   "visibles": {
+    "precio_visible_torre": "cumple",
+    "etiqueta_coincide": "cumple",
+    "etiquetas_vigentes": "cumple",
+    "precio_servicios": "cumple",
+    "condiciones_promocion": "cumple",
+    "torres_alineadas": "cumple",
+    "iluminacion_suficiente": "cumple",
+    "sin_material_anterior": "no_cumple"
+   },
+   "defects": []
+  },
+  {
+   "id": "cal-08",
+   "area": "precios_etiquetado",
+   "photo_type": "retail_shelf",
+   "prompt": "Photorealistic smartphone photo taken by a store auditor in a Mexican tire shop called 'MULTI LLANTAS NIETO', blue and red corporate colors, brands Michelin, BFGoodrich and Uniroyal. Natural daylight, slightly imperfect handheld framing, realistic detail, no text overlays, no watermarks. Close interior shot of tire towers with price cards. The cards are a mess: prices crossed out by hand with a marker and a new amount scrawled next to them, one card yellowed from a past campaign. On one tower the printed card shows a different size than the tires stacked under it. Another tower in the middle has no price card at all. The service price board and the promo sign are out of this frame.",
+   "visibles": {
+    "etiquetas_vigentes": "no_cumple",
+    "etiqueta_coincide": "cumple",
+    "precio_visible_torre": "no_cumple",
+    "torres_alineadas": "cumple",
+    "iluminacion_suficiente": "cumple"
+   },
+   "defects": [
+    "etiquetas_vigentes",
+    "etiqueta_coincide",
+    "precio_visible_torre"
+   ]
+  },
+  {
+   "id": "cal-09",
+   "area": "precios_etiquetado",
+   "photo_type": "retail_shelf",
+   "prompt": "Photorealistic smartphone photo taken by a store auditor in a Mexican tire shop called 'MULTI LLANTAS NIETO', blue and red corporate colors, brands Michelin, BFGoodrich and Uniroyal. Natural daylight, slightly imperfect handheld framing, realistic detail, no text overlays, no watermarks. Interior shot of the sales floor and counter wall. Price cards on the towers are printed, current and legible, and each matches its tires. A big promotional poster reads 'PROMOCION DICIEMBRE 3X2' but it shows no validity dates and no restrictions anywhere on it. The wall behind the counter, fully in frame, has no workshop service price board at all.",
+   "visibles": {
+    "condiciones_promocion": "no_cumple",
+    "precio_servicios": "no_cumple",
+    "precio_visible_torre": "cumple",
+    "etiqueta_coincide": "cumple",
+    "etiquetas_vigentes": "cumple",
+    "iluminacion_suficiente": "cumple"
+   },
+   "defects": [
+    "condiciones_promocion",
+    "precio_servicios"
+   ]
+  },
+  {
+   "id": "cal-10",
+   "area": "material_marca_promociones",
+   "photo_type": "promotional",
+   "prompt": "Photorealistic smartphone photo taken by a store auditor in a Mexican tire shop called 'MULTI LLANTAS NIETO', blue and red corporate colors, brands Michelin, BFGoodrich and Uniroyal. Natural daylight, slightly imperfect handheld framing, realistic detail, no text overlays, no watermarks. Interior wall shot of the sales floor. A current December campaign poster is mounted flat and straight, the promotion banner over the tire towers is taut with no wrinkles, and a framed 'GARANTIA MICHELIN' sign hangs beside it. Nothing from previous campaigns on the wall. Through the open workshop door a service pickup truck with fresh blue and red 'MULTI LLANTAS' lettering is visible in good condition.",
+   "visibles": {
+    "pop_campana_mes": "cumple",
+    "pop_bien_instalado": "cumple",
+    "sin_material_anterior": "cumple",
+    "manta_promociones_correcta": "cumple",
+    "senaletica_garantia": "cumple",
+    "rotulacion_unidad": "cumple",
+    "iluminacion_suficiente": "cumple"
+   },
+   "defects": []
+  },
+  {
+   "id": "cal-11",
+   "area": "material_marca_promociones",
+   "photo_type": "promotional",
+   "prompt": "Photorealistic smartphone photo taken by a store auditor in a Mexican tire shop called 'MULTI LLANTAS NIETO', blue and red corporate colors, brands Michelin, BFGoodrich and Uniroyal. Natural daylight, slightly imperfect handheld framing, realistic detail, no text overlays, no watermarks. Interior wall shot of the sales floor. The current campaign poster is up, but next to it an old 'AGOSTO' campaign poster still hangs on the wall. The current poster is installed badly: it is crooked and bubbling away from the wall at one corner. The promotion banner over the towers sags in the middle with visible wrinkles and folds. The Michelin warranty sign is in place.",
+   "visibles": {
+    "sin_material_anterior": "no_cumple",
+    "pop_bien_instalado": "no_cumple",
+    "pop_campana_mes": "cumple",
+    "senaletica_garantia": "cumple",
+    "iluminacion_suficiente": "cumple"
+   },
+   "defects": [
+    "sin_material_anterior",
+    "pop_bien_instalado",
+    "manta_promociones_correcta"
+   ]
+  },
+  {
+   "id": "cal-12",
+   "area": "material_marca_promociones",
+   "photo_type": "promotional",
+   "prompt": "Photorealistic smartphone photo taken by a store auditor in a Mexican tire shop called 'MULTI LLANTAS NIETO', blue and red corporate colors, brands Michelin, BFGoodrich and Uniroyal. Natural daylight, slightly imperfect handheld framing, realistic detail, no text overlays, no watermarks. Interior shot of the sales floor wall above the tire towers. The wall is almost bare: there is no campaign poster of the current month anywhere in frame and no Michelin warranty signage either. The promotion banner is hung straight and taut. No old campaign material. The area is well lit.",
+   "visibles": {
+    "pop_campana_mes": "no_cumple",
+    "senaletica_garantia": "no_cumple",
+    "sin_material_anterior": "cumple",
+    "pop_bien_instalado": "cumple",
+    "iluminacion_suficiente": "cumple"
+   },
+   "defects": [
+    "pop_campana_mes",
+    "senaletica_garantia"
+   ]
+  },
+  {
+   "id": "cal-13",
+   "area": "limpieza_orden",
+   "photo_type": "condition",
+   "prompt": "Photorealistic smartphone photo taken by a store auditor in a Mexican tire shop called 'MULTI LLANTAS NIETO', blue and red corporate colors, brands Michelin, BFGoodrich and Uniroyal. Natural daylight, slightly imperfect handheld framing, realistic detail, no text overlays, no watermarks. Interior shot of the sales floor, counter and waiting corner. The floor is swept and free of stains. The counter is tidy with a small neat stack of papers and nothing personal on it. A waste container by the workshop door holds used tires and rags. The waiting chairs and small table are clean and in good condition. The bathroom door is closed and out of frame.",
+   "visibles": {
+    "piso_barrido": "cumple",
+    "mostrador_ordenado": "cumple",
+    "manejo_residuos": "cumple",
+    "area_espera_limpia": "cumple",
+    "area_trabajo_sin_herramienta": "cumple",
+    "iluminacion_suficiente": "cumple"
+   },
+   "defects": []
+  },
+  {
+   "id": "cal-14",
+   "area": "limpieza_orden",
+   "photo_type": "condition",
+   "prompt": "Photorealistic smartphone photo taken by a store auditor in a Mexican tire shop called 'MULTI LLANTAS NIETO', blue and red corporate colors, brands Michelin, BFGoodrich and Uniroyal. Natural daylight, slightly imperfect handheld framing, realistic detail, no text overlays, no watermarks. Interior shot of the sales floor towards the workshop. Dark oil stains and dirty footprints cover the floor. Several wrenches, a jack handle and a hammer lie scattered on the floor of the work area. In one corner, used rags, a broken tire and plastic bags are piled up outside the waste container. The counter is tidy and the waiting chairs are clean.",
+   "visibles": {
+    "piso_barrido": "no_cumple",
+    "area_trabajo_sin_herramienta": "no_cumple",
+    "manejo_residuos": "no_cumple",
+    "mostrador_ordenado": "cumple",
+    "area_espera_limpia": "cumple",
+    "iluminacion_suficiente": "cumple"
+   },
+   "defects": [
+    "piso_barrido",
+    "area_trabajo_sin_herramienta",
+    "manejo_residuos"
+   ]
+  },
+  {
+   "id": "cal-15",
+   "area": "limpieza_orden",
+   "photo_type": "condition",
+   "prompt": "Photorealistic smartphone photo taken by a store auditor in a Mexican tire shop called 'MULTI LLANTAS NIETO', blue and red corporate colors, brands Michelin, BFGoodrich and Uniroyal. Natural daylight, slightly imperfect handheld framing, realistic detail, no text overlays, no watermarks. Interior shot of the counter and the waiting corner. The counter is cluttered: piles of paper, a phone charger, a half-eaten snack, a cap and personal bags spread over it. In the waiting corner the chairs are torn and one is broken, the small table is covered with empty cups and there is litter on the floor around them. The workshop floor is swept and the waste container is properly used.",
+   "visibles": {
+    "mostrador_ordenado": "no_cumple",
+    "area_espera_limpia": "no_cumple",
+    "piso_barrido": "cumple",
+    "manejo_residuos": "cumple",
+    "area_trabajo_sin_herramienta": "cumple",
+    "iluminacion_suficiente": "cumple"
+   },
+   "defects": [
+    "mostrador_ordenado",
+    "area_espera_limpia"
+   ]
+  },
+  {
+   "id": "cal-16",
+   "area": "pintura_acabados",
+   "photo_type": "condition",
+   "prompt": "Photorealistic smartphone photo taken by a store auditor in a Mexican tire shop called 'MULTI LLANTAS NIETO', blue and red corporate colors, brands Michelin, BFGoodrich and Uniroyal. Natural daylight, slightly imperfect handheld framing, realistic detail, no text overlays, no watermarks. Interior shot of the workshop floor and columns. The floor is painted light grey and the paint is intact, no peeling. Bright yellow bay lines are complete and clearly delimit each bay and parking box. The columns and walls are freshly painted with no graffiti or damp patches. The metal gate to the street is painted and free of rust.",
+   "visibles": {
+    "pintura_piso_taller": "cumple",
+    "lineas_piso": "cumple",
+    "muros_columnas": "cumple",
+    "rejas_portones": "cumple",
+    "iluminacion_suficiente": "cumple"
+   },
+   "defects": []
+  },
+  {
+   "id": "cal-17",
+   "area": "pintura_acabados",
+   "photo_type": "condition",
+   "prompt": "Photorealistic smartphone photo taken by a store auditor in a Mexican tire shop called 'MULTI LLANTAS NIETO', blue and red corporate colors, brands Michelin, BFGoodrich and Uniroyal. Natural daylight, slightly imperfect handheld framing, realistic detail, no text overlays, no watermarks. Interior shot of the workshop floor and walls. The floor paint is peeling off in large patches, showing bare concrete in the walking areas. The yellow bay lines are almost erased, faded and broken so the bays are no longer delimited. On the side wall a big black graffiti tag covers the paint and a damp stain spreads from the corner. The street gate is painted and rust-free.",
+   "visibles": {
+    "pintura_piso_taller": "no_cumple",
+    "lineas_piso": "no_cumple",
+    "muros_columnas": "no_cumple",
+    "rejas_portones": "cumple",
+    "iluminacion_suficiente": "cumple"
+   },
+   "defects": [
+    "pintura_piso_taller",
+    "lineas_piso",
+    "muros_columnas"
+   ]
+  },
+  {
+   "id": "cal-18",
+   "area": "pintura_acabados",
+   "photo_type": "condition",
+   "prompt": "Photorealistic smartphone photo taken by a store auditor in a Mexican tire shop called 'MULTI LLANTAS NIETO', blue and red corporate colors, brands Michelin, BFGoodrich and Uniroyal. Natural daylight, slightly imperfect handheld framing, realistic detail, no text overlays, no watermarks. Interior shot of the workshop entrance area. The metal gate and fence are heavily rusted with flaking paint. In the floor of the bay a deep pothole with broken concrete and a sunken edge is clearly visible. The floor paint, the yellow bay lines and the painted columns are all in good condition.",
+   "visibles": {
+    "rejas_portones": "no_cumple",
+    "piso_sin_hoyos": "no_cumple",
+    "pintura_piso_taller": "cumple",
+    "lineas_piso": "cumple",
+    "muros_columnas": "cumple",
+    "iluminacion_suficiente": "cumple"
+   },
+   "defects": [
+    "rejas_portones",
+    "piso_sin_hoyos"
+   ]
+  },
+  {
+   "id": "cal-19",
+   "area": "taller_equipo_seguridad",
+   "photo_type": "equipment",
+   "prompt": "Photorealistic smartphone photo taken by a store auditor in a Mexican tire shop called 'MULTI LLANTAS NIETO', blue and red corporate colors, brands Michelin, BFGoodrich and Uniroyal. Natural daylight, slightly imperfect handheld framing, realistic detail, no text overlays, no watermarks. Interior shot of the workshop. The service bay is empty, clean and unobstructed. An alignment machine and a wheel balancer are in place and look ready to use. A red fire extinguisher hangs on the wall inside a marked sign. A torque wrench hangs on the tool board. The route to the exit door is completely clear. Used tires are stacked in a fenced area at the back. A technician in gloves works at the balancer.",
+   "visibles": {
+    "bahias_despejadas": "cumple",
+    "equipo_alineacion_balanceo": "cumple",
+    "torquimetro_visible": "cumple",
+    "rutas_salidas_libres": "cumple",
+    "llantas_desecho_area": "cumple",
+    "equipo_proteccion": "cumple",
+    "iluminacion_suficiente": "cumple"
+   },
+   "defects": []
+  },
+  {
+   "id": "cal-20",
+   "area": "taller_equipo_seguridad",
+   "photo_type": "equipment",
+   "prompt": "Photorealistic smartphone photo taken by a store auditor in a Mexican tire shop called 'MULTI LLANTAS NIETO', blue and red corporate colors, brands Michelin, BFGoodrich and Uniroyal. Natural daylight, slightly imperfect handheld framing, realistic detail, no text overlays, no watermarks. Interior shot of the workshop. The service bay is cluttered with tires, a jack and boxes so there is barely room to work. The fire extinguisher bracket on the wall is empty: the extinguisher is not there. Used tires are piled outside the fenced waste area, spilling into the walkway. The alignment machine and balancer are present, the torque wrench is on the board, and a technician with gloves works nearby.",
+   "visibles": {
+    "bahias_despejadas": "no_cumple",
+    "extintor_vigente": "no_cumple",
+    "llantas_desecho_area": "no_cumple",
+    "rutas_salidas_libres": "no_cumple",
+    "equipo_alineacion_balanceo": "cumple",
+    "torquimetro_visible": "cumple",
+    "equipo_proteccion": "cumple",
+    "iluminacion_suficiente": "cumple"
+   },
+   "defects": [
+    "bahias_despejadas",
+    "extintor_vigente",
+    "llantas_desecho_area",
+    "rutas_salidas_libres"
+   ]
+  },
+  {
+   "id": "cal-21",
+   "area": "taller_equipo_seguridad",
+   "photo_type": "equipment",
+   "prompt": "Photorealistic smartphone photo taken by a store auditor in a Mexican tire shop called 'MULTI LLANTAS NIETO', blue and red corporate colors, brands Michelin, BFGoodrich and Uniroyal. Natural daylight, slightly imperfect handheld framing, realistic detail, no text overlays, no watermarks. Interior shot of the workshop wall with the tool board and a technician at work. On the tool board the torque wrench silhouette is empty, the tool is missing. The technician working on a wheel wears no gloves and open sandals. The bay is clear, the extinguisher is mounted in its marked place, the waste tires are in their area and the alignment machine is visible.",
+   "visibles": {
+    "torquimetro_visible": "no_cumple",
+    "equipo_proteccion": "no_cumple",
+    "bahias_despejadas": "cumple",
+    "llantas_desecho_area": "cumple",
+    "rutas_salidas_libres": "cumple",
+    "equipo_alineacion_balanceo": "cumple",
+    "iluminacion_suficiente": "cumple"
+   },
+   "defects": [
+    "torquimetro_visible",
+    "equipo_proteccion"
+   ]
+  },
+  {
+   "id": "cal-22",
+   "area": "personal_imagen",
+   "photo_type": "general",
+   "prompt": "Photorealistic smartphone photo taken by a store auditor in a Mexican tire shop called 'MULTI LLANTAS NIETO', blue and red corporate colors, brands Michelin, BFGoodrich and Uniroyal. Natural daylight, slightly imperfect handheld framing, realistic detail, no text overlays, no watermarks. Interior shot of the counter. Two employees stand behind the counter in clean blue uniform shirts with the shop logo and their names embroidered on the chest, attending a customer who is facing them. Both look neat and attentive.",
+   "visibles": {
+    "uniforme_completo": "cumple",
+    "personal_area_atencion": "cumple",
+    "identificacion_nombre": "cumple",
+    "mostrador_ordenado": "cumple",
+    "iluminacion_suficiente": "cumple"
+   },
+   "defects": []
+  },
+  {
+   "id": "cal-23",
+   "area": "personal_imagen",
+   "photo_type": "general",
+   "prompt": "Photorealistic smartphone photo taken by a store auditor in a Mexican tire shop called 'MULTI LLANTAS NIETO', blue and red corporate colors, brands Michelin, BFGoodrich and Uniroyal. Natural daylight, slightly imperfect handheld framing, realistic detail, no text overlays, no watermarks. Interior shot of the counter and sales floor. One employee stands behind the counter in a dirty plain grey t-shirt with no logo and no name badge, and no other staff is anywhere in the sales floor or at the counter while a customer waits in front of the counter.",
+   "visibles": {
+    "uniforme_completo": "no_cumple",
+    "identificacion_nombre": "no_cumple",
+    "personal_area_atencion": "no_cumple",
+    "iluminacion_suficiente": "cumple",
+    "mostrador_ordenado": "no_cumple"
+   },
+   "defects": [
+    "uniforme_completo",
+    "identificacion_nombre",
+    "personal_area_atencion"
+   ]
+  },
+  {
+   "id": "cal-24",
+   "area": "personal_imagen",
+   "photo_type": "general",
+   "prompt": "Photorealistic smartphone photo taken by a store auditor in a Mexican tire shop called 'MULTI LLANTAS NIETO', blue and red corporate colors, brands Michelin, BFGoodrich and Uniroyal. Natural daylight, slightly imperfect handheld framing, realistic detail, no text overlays, no watermarks. Interior shot of the sales floor. An employee in a clean blue uniform shirt stands at the counter attending a customer; the shirt has the shop logo on the chest but no name badge or embroidery with a name is visible. The counter is tidy and the area is well lit.",
+   "visibles": {
+    "identificacion_nombre": "no_cumple",
+    "uniforme_completo": "cumple",
+    "personal_area_atencion": "cumple",
+    "mostrador_ordenado": "cumple",
+    "iluminacion_suficiente": "cumple"
+   },
+   "defects": [
+    "identificacion_nombre"
+   ]
+  },
+  {
+   "id": "cal-25",
+   "area": "bodega_almacen",
+   "photo_type": "condition",
+   "prompt": "Photorealistic smartphone photo taken by a store auditor in a Mexican tire shop called 'MULTI LLANTAS NIETO', blue and red corporate colors, brands Michelin, BFGoodrich and Uniroyal. Natural daylight, slightly imperfect handheld framing, realistic detail, no text overlays, no watermarks. Interior shot of the stockroom. Tires are stacked in stable vertical towers, grouped by size with a size label on each tower. The aisle between the stacks is wide and completely clear. In one corner, damaged tires are separated from the sale stock and marked with a red tag.",
+   "visibles": {
+    "inventario_apilado": "cumple",
+    "pasillos_transitables": "cumple",
+    "producto_danado_separado": "cumple",
+    "iluminacion_suficiente": "cumple",
+    "precio_visible_torre": "no_cumple"
+   },
+   "defects": []
+  },
+  {
+   "id": "cal-26",
+   "area": "bodega_almacen",
+   "photo_type": "condition",
+   "prompt": "Photorealistic smartphone photo taken by a store auditor in a Mexican tire shop called 'MULTI LLANTAS NIETO', blue and red corporate colors, brands Michelin, BFGoodrich and Uniroyal. Natural daylight, slightly imperfect handheld framing, realistic detail, no text overlays, no watermarks. Interior shot of the stockroom. The tire stacks are unstable: one tower leans against the wall and tires have fallen and rolled into the middle. Boxes and loose tires block the aisle so there is no clear path. Damaged tires with cuts are mixed in with the sale stock.",
+   "visibles": {
+    "inventario_apilado": "no_cumple",
+    "pasillos_transitables": "no_cumple",
+    "producto_danado_separado": "no_cumple",
+    "iluminacion_suficiente": "cumple",
+    "precio_visible_torre": "no_cumple"
+   },
+   "defects": [
+    "inventario_apilado",
+    "pasillos_transitables",
+    "producto_danado_separado"
+   ]
+  },
+  {
+   "id": "cal-27",
+   "area": "bodega_almacen",
+   "photo_type": "condition",
+   "prompt": "Photorealistic smartphone photo taken by a store auditor in a Mexican tire shop called 'MULTI LLANTAS NIETO', blue and red corporate colors, brands Michelin, BFGoodrich and Uniroyal. Natural daylight, slightly imperfect handheld framing, realistic detail, no text overlays, no watermarks. Interior shot of the stockroom. The tire towers are straight and grouped by size, but the aisle is blocked by a stack of cardboard boxes and loose tires left on the floor. Damaged tires with visible cuts are stacked together with the sale stock, no separation or marking.",
+   "visibles": {
+    "pasillos_transitables": "no_cumple",
+    "producto_danado_separado": "no_cumple",
+    "inventario_apilado": "cumple",
+    "iluminacion_suficiente": "cumple"
+   },
+   "defects": [
+    "pasillos_transitables",
+    "producto_danado_separado"
+   ]
+  },
+  {
+   "id": "cal-28",
+   "area": "servicio_registro",
+   "photo_type": "general",
+   "prompt": "Photorealistic smartphone photo taken by a store auditor in a Mexican tire shop called 'MULTI LLANTAS NIETO', blue and red corporate colors, brands Michelin, BFGoodrich and Uniroyal. Natural daylight, slightly imperfect handheld framing, realistic detail, no text overlays, no watermarks. Interior shot of the customer waiting area. Three chairs and a small table are in place with a water dispenser and a coffee machine available. A framed 'POLITICA DE GARANTIA Y DEVOLUCIONES' sheet hangs on the wall. Above the counter a sign reads 'SUCURSAL 5 DE FEBRERO'. The area is brightly lit and colors and letters are clearly readable.",
+   "visibles": {
+    "area_espera_habilitada": "cumple",
+    "politicas_garantia_visibles": "cumple",
+    "sucursal_identificable": "cumple",
+    "iluminacion_suficiente": "cumple"
+   },
+   "defects": []
+  },
+  {
+   "id": "cal-29",
+   "area": "servicio_registro",
+   "photo_type": "general",
+   "prompt": "Photorealistic smartphone photo taken by a store auditor in a Mexican tire shop called 'MULTI LLANTAS NIETO', blue and red corporate colors, brands Michelin, BFGoodrich and Uniroyal. Natural daylight, slightly imperfect handheld framing, realistic detail, no text overlays, no watermarks. Interior shot of the customer waiting area. The corner is empty: no chairs, no table, no water dispenser and no coffee machine anywhere in frame. The wall is bare with no warranty or returns policy sheet. The area is well lit and the counter is visible.",
+   "visibles": {
+    "area_espera_habilitada": "no_cumple",
+    "politicas_garantia_visibles": "no_cumple",
+    "iluminacion_suficiente": "cumple"
+   },
+   "defects": [
+    "area_espera_habilitada",
+    "politicas_garantia_visibles"
+   ]
+  },
+  {
+   "id": "cal-30",
+   "area": "servicio_registro",
+   "photo_type": "general",
+   "prompt": "Photorealistic smartphone photo taken by a store auditor in a Mexican tire shop called 'MULTI LLANTAS NIETO', blue and red corporate colors, brands Michelin, BFGoodrich and Uniroyal. Natural daylight, slightly imperfect handheld framing, realistic detail, no text overlays, no watermarks. Interior shot of the counter area taken in very poor light: the room is almost dark, underexposed, colors and letters cannot be judged, heavy shadow noise. No branch name sign is visible anywhere in frame.",
+   "visibles": {
+    "iluminacion_suficiente": "no_cumple",
+    "sucursal_identificable": "no_cumple"
+   },
+   "defects": [
+    "iluminacion_suficiente",
+    "sucursal_identificable"
+   ]
+  }
+ ],
+ "verificado": "2026-12-18",
+ "notas_verdad": "Cada foto se revisó a ojo después de generarla. La verdad de referencia es la rúbrica más el defecto inyectado; los criterios que la foto no muestra valen no_se_ve. No se declaran criterios que dependen del sistema, de una visita o del set completo (precio_piso_vs_sistema, certificacion_personal, inventario_fisico_vs_sistema, evidencia_entrega_vehiculo, fecha_hora_visita, cobertura_set_completa) ni tipo_foto_reconocible, que depende del tipo declarado: en este set no se declara tipo de foto.",
+ "criterios_ambiguos": [
+  "personal_area_atencion",
+  "sin_llantas_fuera_lugar",
+  "bahias_despejadas",
+  "precio_servicios"
+ ],
+ "nota_ambiguos": "Estos criterios quedan fuera del conteo: su verdad depende de cuanto de la zona entra en el cuadro. En una toma general el mostrador o el piso se ven de lejos y \"nadie atendiendo\" o \"hay llantas en el piso\" admite las dos lecturas; contarlos como invencion del modelo o como acierto seria inventar precision. Se miden aparte.",
+ "nota_catalogo": "Hallazgo: extintor_vigente pide \"fecha legible\" y una toma abierta no la da; torquimetro_visible pide identificar una herramienta concreta; pop_campana_mes y sin_material_anterior piden saber cual es la campana vigente; identificacion_nombre pide leer un gafete a distancia. Cuatro criterios que la foto no puede resolver sin dato adicional."
+}

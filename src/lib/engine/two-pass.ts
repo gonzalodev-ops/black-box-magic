@@ -27,7 +27,22 @@ import type {
   RawLLMCriterionResult,
 } from '@/types/engine';
 
-export const DEFAULT_DECISION_MODEL = 'google/gemini-decision-1';
+export const DEFAULT_DECISION_MODEL = 'typesafe/jev-1.16';
+
+/**
+ * Los modelos de decisión no se comportan igual con el mismo texto. Cada
+ * familia recibe su variante de prompt; se elige por el id del modelo, así que
+ * cambiar de modelo es cambiar una variable de entorno.
+ */
+export type DecisionPromptVariant = 'gemini' | 'jev';
+
+export function resolveDecisionVariant(model: string): DecisionPromptVariant {
+  // BBM_DECISION_PROMPT manda cuando está puesto: sirve para probar otra
+  // variante sin tocar código.
+  const forced = (process.env.BBM_DECISION_PROMPT ?? '').trim().toLowerCase();
+  if (forced === 'jev' || forced === 'gemini') return forced;
+  return model.startsWith('typesafe/') ? 'jev' : 'gemini';
+}
 export const DEFAULT_DESCRIBE_MODEL = 'openai/gpt-6-luna';
 
 /** Verdict wording sent to the decision model, per question. */
@@ -66,21 +81,40 @@ export interface TwoPassResult {
  * The catalog goes in once, as `state`, for the whole request: repeating it
  * inside each of the 64 questions would multiply the input tokens.
  */
-export function buildCatalogState(areas: EvaluationArea[]): string {
-  const lines: string[] = [
-    'Vas a juzgar una foto de un punto de venta contra un catálogo de criterios.',
-    '',
-    'Cada criterio se juzga con uno de tres veredictos:',
-    '- `cumple`: la foto muestra evidencia clara de que se cumple.',
-    '- `no_cumple`: la foto muestra el defecto con claridad. Exige ver el problema: la falta de evidencia NO es un no_cumple.',
-    '- `no_se_ve`: la foto no muestra la zona u objeto del criterio, o no permite juzgarlo (fuera de cuadro, tapado, borroso, oscuro, recortado). No es una falla.',
-    '',
-    'Regla que manda sobre las demás: una foto de un punto de venta solo cubre una parte del local. Si el criterio habla de algo que esta foto no muestra —otra zona, otro mueble, otra pared, el personal, un documento—, el veredicto es `no_se_ve`, aunque en la foto se vea desorden o suciedad en otra parte.',
-    '',
-    'No adivines y no castigues por lo que no se ve: `no_cumple` solo cuando el defecto está a la vista.',
-    '',
-    '## CATÁLOGO',
-  ];
+export function buildCatalogState(
+  areas: EvaluationArea[],
+  variant: DecisionPromptVariant = 'gemini',
+): string {
+  const rules =
+    variant === 'jev'
+      ? [
+          'Vas a juzgar una foto de un punto de venta contra un catálogo de criterios.',
+          '',
+          'Cada criterio recibe uno de tres veredictos:',
+          '- `cumple`: la foto muestra que se cumple.',
+          '- `no_cumple`: la foto muestra el defecto. Si el defecto no está a la vista, no es `no_cumple`.',
+          '- `no_se_ve`: la foto no muestra la zona u objeto del criterio. No es una falla.',
+          '',
+          'La foto cubre solo una parte del local. Un criterio sobre otra zona, otro mueble, otra pared, el personal o un documento es `no_se_ve`.',
+          '',
+          '## CATÁLOGO',
+        ]
+      : [
+          'Vas a juzgar una foto de un punto de venta contra un catálogo de criterios.',
+          '',
+          'Cada criterio se juzga con uno de tres veredictos:',
+          '- `cumple`: la foto muestra evidencia clara de que se cumple.',
+          '- `no_cumple`: la foto muestra el defecto con claridad. Exige ver el problema: la falta de evidencia NO es un no_cumple.',
+          '- `no_se_ve`: la foto no muestra la zona u objeto del criterio, o no permite juzgarlo (fuera de cuadro, tapado, borroso, oscuro, recortado). No es una falla.',
+          '',
+          'Regla que manda sobre las demás: una foto de un punto de venta solo cubre una parte del local. Si el criterio habla de algo que esta foto no muestra —otra zona, otro mueble, otra pared, el personal, un documento—, el veredicto es `no_se_ve`, aunque en la foto se vea desorden o suciedad en otra parte.',
+          '',
+          'No adivines y no castigues por lo que no se ve: `no_cumple` solo cuando el defecto está a la vista.',
+          '',
+          '## CATÁLOGO',
+        ];
+
+  const lines: string[] = rules;
 
   areas.forEach((area, areaIndex) => {
     lines.push('', `${areaIndex + 1}. ${area.name}`, `   ${area.description}`);
@@ -96,11 +130,17 @@ export function buildCatalogState(areas: EvaluationArea[]): string {
 }
 
 /** One `choice` question per criterion, keyed by criterion id. */
-export function buildDecisionQuestions(areas: EvaluationArea[]): DecisionQuestion[] {
+export function buildDecisionQuestions(
+  areas: EvaluationArea[],
+  variant: DecisionPromptVariant = 'gemini',
+): DecisionQuestion[] {
   return areas.flatMap((area) =>
     area.criteria.map((criterion) => ({
       id: criterion.id,
-      instructions: `En la foto del punto de venta, ¿se cumple el criterio "${criterion.name}" del área "${area.name}"? ${criterion.description} Si la foto no muestra lo necesario para juzgarlo, responde no_se_ve.`,
+      instructions:
+        variant === 'jev'
+          ? `¿Se cumple "${criterion.name}" (${area.name})? ${criterion.description} Si no se ve en la foto, no_se_ve.`
+          : `En la foto del punto de venta, ¿se cumple el criterio "${criterion.name}" del área "${area.name}"? ${criterion.description} Si la foto no muestra lo necesario para juzgarlo, responde no_se_ve.`,
       criteria: VERDICT_CRITERIA,
     })),
   );
@@ -204,6 +244,7 @@ export async function runTwoPass(
 ): Promise<TwoPassResult> {
   const startedAt = Date.now();
   const decisionModel = options.decisionModel ?? DEFAULT_DECISION_MODEL;
+  const variant = resolveDecisionVariant(decisionModel);
   const describeModel = options.describeModel ?? DEFAULT_DESCRIBE_MODEL;
   const timeoutMs = options.timeoutMs ?? 45000;
 
@@ -216,8 +257,8 @@ export async function runTwoPass(
     model: decisionModel,
     // The catalog travels as a plain string part, the shape the Decisions API
     // documents for inline state.
-    state: [buildCatalogState(selection.areas), { type: 'image_url', image_url: { url: dataUrl } }],
-    questions: buildDecisionQuestions(selection.areas),
+    state: [buildCatalogState(selection.areas, variant), { type: 'image_url', image_url: { url: dataUrl } }],
+    questions: buildDecisionQuestions(selection.areas, variant),
     timeoutMs,
   });
 

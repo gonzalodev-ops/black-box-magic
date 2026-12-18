@@ -207,3 +207,31 @@ OpenRouter. Tres corridas sobre las 30 fotos.
 Nuevo contra hoy: coinciden en 79.6 % de los 1,800 criterios. La diferencia es
 direccional: hoy dice "cumple" y el nuevo dice "no se ve" en 259 criterios, y
 "no cumple" en 44. El motor de hoy es más indulgente; el nuevo, más estricto.
+
+## Tabla completa de motores (18-dic, quinta tanda)
+
+Tres corridas por motor, misma verdad, mismas 30 fotos. `fc` = defectos reales
+que el motor deja pasar (dice cumple donde la verdad dice no cumple); `sr` =
+falsos no_cumple sobre algo que sí cumple.
+
+| Motor | Acuerdo visibles | Inventos | Ciegos | fc | sr | Costo/foto | Tiempo |
+|---|---|---|---|---|---|---|---|
+| Hoy (gemini-3.1-flash-lite, 1 pasada) | 79.9 % [78.1–81.7] | 28.7 | 17.0 | 15.3 | 1.7 | $0.00482 | 3.2 s |
+| Jev 1.16 (2 pasadas) | 76.9 % [76.3–77.5] | 38.7 | 24.7 | 2.7 | 11.7 | $0.00037 | 0.6 s |
+| Decision 1 | 70.6 % (determinista) | 77 | 33 | 9 | 11 | $0.00143 | 2.3 s |
+| Decision 2 | 75.6 % (determinista) | 68 | 27 | 2 | 15 | $0.00143 | 1.7 s |
+| Auto (openrouter/auto) | 75.6 % [75.0–76.9] | 21.7 | 21.0 | 2.3 | 6.7 | $0.00712 | 4.0 s |
+
+Notas de método:
+
+- Decision 1 y Decision 2 corrieron con la variante de prompt de su familia
+  (`gemini`), que es la que el motor les asigna solo; Jev corrió con la variante
+  calibrada (`v6`). Para separar modelo de prompt, Decision 1 y 2 se corrieron
+  además con las reglas v6: 72.8 % / 54 inventos y 74.4 % / 68. El prompt explica
+  parte de la diferencia, no toda.
+- Decision 1 y 2 son deterministas: las tres corridas dan el mismo número.
+- `openrouter/auto` no existe en el endpoint de decisiones (`400 Model
+  openrouter/auto does not exist`). Se midió con la forma del motor de hoy: una
+  sola llamada de chat con el catálogo completo y JSON de salida.
+- Auto mandó las 90 peticiones (3 corridas × 30 fotos) al mismo modelo:
+  `deepseek/deepseek-v4.1-flash-1214`. No rotó entre modelos.

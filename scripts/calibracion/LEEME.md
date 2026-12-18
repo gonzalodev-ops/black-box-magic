@@ -109,3 +109,35 @@ En las 10 fotos limpias el modelo inventa 5 fallas en total (0.5 por foto, sobre
 31–36 caen en fotos que sí tienen un defecto: cuando ya vio desorden en una zona,
 lo contagia a criterios de zonas que no están en cuadro. Ese contagio, y no el
 prompt, es lo que hay que atacar.
+
+## Clasificador de zona (18-dic, segunda tanda)
+
+Una sola llamada de decisiones con una pregunta binaria por área decide qué
+zonas muestra la foto; el paso de decisión juzga solo esas áreas. Se mide con
+`--auto-area` y el umbral con `--umbral`.
+
+| Configuración | Acuerdo | Inventos | Costo/foto | Tiempo |
+|---|---|---|---|---|
+| 64 criterios | 72.2 % | 47 | $0.0112 | 605 ms |
+| área correcta (oráculo) | 72.5 % | 1.3 | $0.0039 | 520 ms |
+| área automática, umbral 0.3 | 67.1 % | 26 | $0.0095 | 1.1 s |
+| área automática, umbral 0.5 | 64.6 % | 20 | $0.0088 | 1.1 s |
+| área automática, umbral 0.7 | 62.9 % | 15 | $0.0083 | 1.1 s |
+| área automática, umbral 0.85 | 53.1 % | 12 | $0.0079 | 1.0 s |
+
+El acuerdo se mide sobre los criterios del área correcta en todos los casos,
+para que las tres configuraciones sean comparables.
+
+- Recuerdo del área correcta: 28/30 con umbral 0.5, 29/30 con 0.3, 22/30 con 0.85.
+- 2.4 áreas por foto con umbral 0.5.
+- La clasificación cuesta $0.00012 por foto y 0.5 s.
+- Errores: la bodega con torres ordenadas se lee como exhibición; el área de
+  espera vacía se lee como limpieza y pintura, porque lo que falla ahí es una
+  ausencia y la zona no se reconoce por lo que le falta.
+
+Conclusión: el clasificador es barato y recuerda bien, pero como reemplazo del
+selector no alcanza. Las áreas se solapan a propósito (precios y POP viven en el
+piso de venta) y los criterios transversales (iluminación, sucursal) viven
+dentro de servicio y registro, así que se pierden cuando esa área no se
+clasifica. Antes de quitar el selector hay que sacar esos criterios a un grupo
+transversal y desambiguar los pares que se confunden.

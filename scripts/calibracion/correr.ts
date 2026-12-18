@@ -33,6 +33,7 @@ import {
   resolveDecisionVariant,
 } from '@/lib/engine/two-pass';
 import { callDecisions, type StatePart } from '@/lib/engine/openrouter';
+import { classifyPhotoAreas } from '@/lib/engine/photo-classifier';
 
 type Estado = 'cumple' | 'no_cumple' | 'no_se_ve';
 
@@ -96,6 +97,9 @@ async function main() {
   const variant = resolveDecisionVariant(model);
   const soloArea = opts['solo-area'] === 'true';
   const conZona = opts.zona === 'true';
+  const autoArea = opts['auto-area'] === 'true';
+  const umbral = Number(opts.umbral ?? 0.5);
+  const clasificacion: Array<{ foto: string; real: string; predichas: string[]; acierto: boolean; confianza: number; costo: number }> = [];
   const areaDeCriterio = new Map<string, string>();
   for (const area of areas) for (const criterio of area.criteria) areaDeCriterio.set(criterio.id, area.name);
   const conZonaPrefijo = (preguntas: typeof questions) =>
@@ -106,8 +110,12 @@ async function main() {
   const baseState = buildCatalogState(areas, variant);
   // `--rules` permite comparar versiones del prompt sin tocar el motor: el
   // archivo reemplaza el bloque de reglas y el catálogo se toma del motor.
+  // El catálogo se toma del texto que arma el motor, desde la primera área,
+  // para que la única diferencia entre versiones sea el bloque de reglas.
+  const corte = baseState.indexOf('\n\n1. ');
+  const catalogo = corte >= 0 ? baseState.slice(corte) : baseState;
   const state = opts.rules
-    ? `${readFileSync(opts.rules, 'utf8').trim()}\n\n## CATÁLOGO${baseState.split('## CATÁLOGO')[1]}`
+    ? `${readFileSync(opts.rules, 'utf8').trim()}\n\n## CATÁLOGO${catalogo}`
     : baseState;
   const questions = buildDecisionQuestions(areas, variant);
 
@@ -123,13 +131,30 @@ async function main() {
       const foto = fotos[cursor++];
       const bytes = readFileSync(`${fotosDir}/${foto.id}.png`);
       const startedAt = Date.now();
-      const areaFoto = areas.filter((a) => a.id === foto.area);
-      const stateFoto = soloArea ? buildCatalogState(areaFoto, variant) : state;
-      const base = soloArea ? buildDecisionQuestions(areaFoto, variant) : questions;
+      const dataUrlFoto = `data:image/png;base64,${bytes.toString('base64')}`;
+      let areaFoto = areas.filter((a) => a.id === foto.area);
+      let costoClasificacion = 0;
+      if (autoArea) {
+        const clas = await classifyPhotoAreas(dataUrlFoto, { apiKey, model, areas, umbral });
+        costoClasificacion = clas.usage.costUsd ?? 0;
+        areaFoto = areas.filter((a) => clas.areaIds.includes(a.id));
+        if (areaFoto.length === 0) areaFoto = areas;
+        clasificacion.push({
+          foto: foto.id,
+          real: foto.area,
+          predichas: clas.areaIds,
+          acierto: clas.areaIds.includes(foto.area),
+          confianza: Math.max(...Object.values(clas.probabilities)),
+          costo: costoClasificacion,
+        });
+      }
+      const acotado = soloArea || autoArea;
+      const stateFoto = acotado ? buildCatalogState(areaFoto, variant) : state;
+      const base = acotado ? buildDecisionQuestions(areaFoto, variant) : questions;
       const preguntasFoto = conZona ? conZonaPrefijo(base) : base;
       const estado: Array<string | StatePart> = [
         stateFoto,
-        { type: 'image_url', image_url: { url: `data:image/png;base64,${bytes.toString('base64')}` } },
+        { type: 'image_url', image_url: { url: dataUrlFoto } },
       ];
       const result = await callDecisions({
         apiKey,
@@ -151,8 +176,15 @@ async function main() {
           confianza: answer?.confidence,
         };
       }
+      // Criterios que la foto sí muestra y que no se preguntaron porque su área
+      // no quedó clasificada: cuentan como no juzgados, no como acierto.
+      for (const [criterioId, verdad] of Object.entries(foto.visibles)) {
+        if (veredictos[criterioId]) continue;
+        veredictos[criterioId] = { verdad, obtenido: 'no_se_ve', choice: null };
+      }
       porFoto.push({
         id: foto.id,
+        costoClasificacion,
         area: foto.area,
         ms: Date.now() - startedAt,
         usage: result.usage,
@@ -240,7 +272,17 @@ async function main() {
     sobreRigor: cuenta.sobreRigor,
     ciegos: cuenta.ciegos,
     msPromedio: Math.round(porFoto.reduce((s, f) => s + f.ms, 0) / porFoto.length),
-    costoTotalUsd: Math.round(porFoto.reduce((s, f) => s + (f.usage.costUsd ?? 0), 0) * 1e6) / 1e6,
+    costoTotalUsd:
+      Math.round(porFoto.reduce((s, f) => s + (f.usage.costUsd ?? 0) + (f.costoClasificacion ?? 0), 0) * 1e6) / 1e6,
+    clasificacion: clasificacion.length
+      ? {
+          aciertos: clasificacion.filter((c) => c.acierto).length,
+          total: clasificacion.length,
+          areasPromedio:
+            Math.round((clasificacion.reduce((s, c) => s + c.predichas.length, 0) / clasificacion.length) * 10) / 10,
+          errores: clasificacion.filter((c) => !c.acierto),
+        }
+      : undefined,
     porArea: Object.fromEntries(
       Array.from(porArea.entries()).map(([k, v]) => [
         k,

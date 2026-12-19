@@ -14,6 +14,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { analyzeVisit, type VisitPhoto } from '@/lib/engine/visit-aggregation';
+import { checkRateLimit } from '@/lib/rate-limit';
 import { MULTILLANTAS_MVP_CONFIG, MVP_CLIENT_ID, MVP_PHOTO_TYPES } from '@/lib/engine/mvp/multillantas-mvp-config';
 
 export const maxDuration = 120;
@@ -21,27 +22,6 @@ export const maxDuration = 120;
 const MAX_BYTES = 8 * 1024 * 1024;
 const MAX_PHOTOS = 5;
 const ACCEPTED_MIME = new Set(['image/jpeg', 'image/png', 'image/webp']);
-
-const WINDOW_MS = 60 * 60 * 1000;
-const MAX_PER_WINDOW = 30;
-const hits = new Map<string, number[]>();
-
-function rateLimited(ip: string): boolean {
-  const now = Date.now();
-  const recent = (hits.get(ip) ?? []).filter((t) => now - t < WINDOW_MS);
-  if (recent.length >= MAX_PER_WINDOW) {
-    hits.set(ip, recent);
-    return true;
-  }
-  recent.push(now);
-  hits.set(ip, recent);
-  if (hits.size > 500) {
-    hits.forEach((times, key) => {
-      if (times.every((t) => now - t >= WINDOW_MS)) hits.delete(key);
-    });
-  }
-  return false;
-}
 
 function normalizePhotoType(value: unknown): string | null {
   if (typeof value !== 'string') return null;
@@ -59,13 +39,6 @@ export async function POST(request: NextRequest) {
     request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
     request.headers.get('x-real-ip') ||
     'desconocida';
-  if (rateLimited(ip)) {
-    return NextResponse.json(
-      { error: 'Demasiadas visitas desde este dispositivo. Intenta de nuevo en una hora.' },
-      { status: 429 },
-    );
-  }
-
   const apiKey = process.env.OPENROUTER_API_KEY;
   if (!apiKey) {
     return NextResponse.json(
@@ -88,6 +61,21 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(
       { error: `Una visita admite hasta ${MAX_PHOTOS} fotos.` },
       { status: 400 },
+    );
+  }
+
+  const pedidas = (body.photos as unknown[]).length;
+  const limit = checkRateLimit(ip, pedidas);
+  if (!limit.allowed) {
+    const agotado = limit.blockedBy !== 'ip';
+    return NextResponse.json(
+      {
+        error: agotado
+          ? 'La prueba alcanzó su límite de uso por hoy. Intenta mañana.'
+          : 'Demasiadas visitas desde este dispositivo. Intenta de nuevo más tarde.',
+        limit: limit.blockedBy,
+      },
+      { status: agotado ? 503 : 429, headers: { 'Retry-After': String(limit.retryAfterSeconds) } },
     );
   }
 

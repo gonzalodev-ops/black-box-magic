@@ -13,6 +13,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { analyzeWithConfig } from '@/lib/engine/analyzer';
+import { checkRateLimit } from '@/lib/rate-limit';
 import {
   MULTILLANTAS_MVP_CONFIG,
   MVP_CLIENT_ID,
@@ -23,29 +24,6 @@ export const maxDuration = 60;
 
 const MAX_BYTES = 8 * 1024 * 1024;
 const ACCEPTED_MIME = new Set(['image/jpeg', 'image/png', 'image/webp']);
-
-// Límite best-effort por IP. Vive en memoria del proceso: se reinicia con cada
-// arranque en frío, así que frena el abuso casual, no un ataque decidido.
-const WINDOW_MS = 60 * 60 * 1000;
-const MAX_PER_WINDOW = 30;
-const hits = new Map<string, number[]>();
-
-function rateLimited(ip: string): boolean {
-  const now = Date.now();
-  const recent = (hits.get(ip) ?? []).filter((t) => now - t < WINDOW_MS);
-  if (recent.length >= MAX_PER_WINDOW) {
-    hits.set(ip, recent);
-    return true;
-  }
-  recent.push(now);
-  hits.set(ip, recent);
-  if (hits.size > 500) {
-    hits.forEach((times, key) => {
-      if (times.every((t) => now - t >= WINDOW_MS)) hits.delete(key);
-    });
-  }
-  return false;
-}
 
 function normalizePhotoType(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
@@ -58,10 +36,17 @@ export async function POST(request: NextRequest) {
     request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
     request.headers.get('x-real-ip') ||
     'desconocida';
-  if (rateLimited(ip)) {
+  const limit = checkRateLimit(ip, 1);
+  if (!limit.allowed) {
+    const agotado = limit.blockedBy !== 'ip';
     return NextResponse.json(
-      { error: 'Demasiadas fotos desde este dispositivo. Intenta de nuevo en una hora.' },
-      { status: 429 },
+      {
+        error: agotado
+          ? 'La prueba alcanzó su límite de uso por hoy. Intenta mañana.'
+          : 'Demasiadas fotos desde este dispositivo. Intenta de nuevo más tarde.',
+        limit: limit.blockedBy,
+      },
+      { status: agotado ? 503 : 429, headers: { 'Retry-After': String(limit.retryAfterSeconds) } },
     );
   }
 

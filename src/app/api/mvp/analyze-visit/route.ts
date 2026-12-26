@@ -18,6 +18,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { analyzeVisit, type VisitPhoto } from '@/lib/engine/visit-aggregation';
+import { normalizeImage } from '@/lib/engine/normalize-image';
 import { MAX_VISIT_PHOTOS, visitCapabilities } from '@/lib/engine/visit-capabilities';
 import { checkRateLimit } from '@/lib/rate-limit';
 import { MULTILLANTAS_MVP_CONFIG, MVP_CLIENT_ID, MVP_PHOTO_TYPES } from '@/lib/engine/mvp/multillantas-mvp-config';
@@ -112,7 +113,23 @@ export async function POST(request: NextRequest) {
         { status: 413 },
       );
     }
-    photos.push({ imageBase64, mimeType, photoType: normalizePhotoType(raw.photo_type) });
+    // El modelo de decisión rechaza fotos grandes: se reducen y se les quita
+    // el EXIF aquí, no en la página, para que la API sirva con el archivo tal
+    // como sale del celular.
+    let normalized;
+    try {
+      normalized = await normalizeImage(imageBase64);
+    } catch {
+      return NextResponse.json(
+        { error: 'Una de las fotos no se pudo leer como imagen. Toma otra.' },
+        { status: 415 },
+      );
+    }
+    photos.push({
+      imageBase64: normalized.imageBase64,
+      mimeType: normalized.mimeType,
+      photoType: normalizePhotoType(raw.photo_type),
+    });
   }
 
   try {

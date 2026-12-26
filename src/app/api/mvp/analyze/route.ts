@@ -13,6 +13,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { analyzeWithConfig } from '@/lib/engine/analyzer';
+import { normalizeImage } from '@/lib/engine/normalize-image';
 import { checkRateLimit } from '@/lib/rate-limit';
 import {
   MULTILLANTAS_MVP_CONFIG,
@@ -94,10 +95,21 @@ export async function POST(request: NextRequest) {
 
   const photoType = normalizePhotoType(body.photo_type);
 
+  // Igual que en el endpoint de visita: el modelo rechaza fotos grandes.
+  let normalized;
+  try {
+    normalized = await normalizeImage(imageBase64);
+  } catch {
+    return NextResponse.json(
+      { error: 'La foto no se pudo leer como imagen. Toma otra.' },
+      { status: 415 },
+    );
+  }
+
   try {
     const analysis = await analyzeWithConfig(
-      imageBase64,
-      mimeType,
+      normalized.imageBase64,
+      normalized.mimeType,
       MULTILLANTAS_MVP_CONFIG,
       geminiKey,
       {

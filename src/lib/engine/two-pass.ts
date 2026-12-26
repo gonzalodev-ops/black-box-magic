@@ -84,7 +84,7 @@ export function voteOnDecisions(results: DecisionsResult[]): DecisionsResult {
     let winner: string | null = null;
     let winnerCount = 0;
     let tied = false;
-    for (const [choice, count] of counts) {
+    for (const [choice, count] of Array.from(counts)) {
       if (count > winnerCount) {
         winner = choice;
         winnerCount = count;

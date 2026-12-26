@@ -182,6 +182,7 @@ export async function POST(request: NextRequest) {
         config: MVP_CLIENT_ID,
         config_version: MULTILLANTAS_MVP_CONFIG.version,
         decision_votes: resolveDecisionVotes(),
+        routing: visit.routing,
       },
     };
     if (cache && cacheKey) {

@@ -16,7 +16,8 @@
  */
 
 import { calculateGlobalScore, runSinglePass, scoreArea } from '@/lib/engine/analyzer';
-import { runTwoPass, type TwoPassResult } from '@/lib/engine/two-pass';
+import { DEFAULT_DESCRIBE_MODEL, runTwoPass, type TwoPassResult } from '@/lib/engine/two-pass';
+import { buildTomaIndex, classifyPhotoToma, configForToma } from '@/lib/engine/visit-routing';
 import { selectAreasForPhotoType } from '@/lib/engine/photo-type';
 import type {
   ClientConfig,
@@ -46,9 +47,25 @@ export interface VisitAnalysis {
   recovered: { criteria: number; byArea: Record<string, number> };
   /** Fotos que se juzgaron con el motor de una pasada porque el de dos falló. */
   fallbackPhotos: number;
+  /** Ruteo por toma: qué toma se reconoció en cada foto y qué tomas faltaron. */
+  routing: VisitRoutingReport;
   tokens: { input: number; output: number; total: number };
   costUsd: number;
   processingTimeMs: number;
+}
+
+/** Lo que se reconoció de cada foto y lo que la visita no trajo. */
+export interface VisitRoutingReport {
+  /** `true` cuando la visita se ruteó por toma. */
+  enabled: boolean;
+  /** Toma reconocida en cada foto, en el orden en que llegaron. */
+  byPhoto: Array<string | null>;
+  /** Tomas del catálogo que ninguna foto cubrió. */
+  missingTomas: string[];
+  /** Criterios que quedaron sin veredicto porque falta su toma. */
+  criteriaMissingToma: number;
+  /** Criterios del catálogo en total. */
+  totalCriteria: number;
 }
 
 export interface VisitOptions {
@@ -59,6 +76,13 @@ export interface VisitOptions {
   decisionModel?: string;
   describeModel?: string;
   timeoutMs?: number;
+  /** Ruteo por toma del recorrido. Default: `BBM_VISIT_ROUTING` o encendido. */
+  routing?: boolean;
+}
+
+/** El ruteo por toma está encendido salvo que se apague con `BBM_VISIT_ROUTING=off`. */
+export function resolveVisitRouting(env: NodeJS.ProcessEnv = process.env): boolean {
+  return (env.BBM_VISIT_ROUTING ?? '').trim().toLowerCase() !== 'off';
 }
 
 const STATUS_TO_VALUE: Record<CriterionStatus, boolean | null> = {
@@ -179,8 +203,42 @@ export async function analyzeVisit(
 ): Promise<VisitAnalysis> {
   const startedAt = Date.now();
   const results: TwoPassResult[] = [];
+  const index = buildTomaIndex(config.evaluationAreas);
+  const routingEnabled = index.usable && (options.routing ?? resolveVisitRouting());
+  const routingCost = { usd: 0, tokens: { input: 0, output: 0, total: 0 } };
+  const tomaByPhoto: Array<string | null> = [];
+
+  // 1. Ruteo: qué toma del recorrido es cada foto. Una llamada de visión por
+  // foto; si falla, esa foto se juzga con el catálogo completo, como antes.
   for (const photo of photos) {
-    results.push(await judgePhoto(photo, config, options));
+    if (!routingEnabled) {
+      tomaByPhoto.push(null);
+      continue;
+    }
+    try {
+      const classified = await classifyPhotoToma(photo.imageBase64, photo.mimeType, index.labels, {
+        apiKey: options.openrouterApiKey,
+        model: options.describeModel ?? DEFAULT_DESCRIBE_MODEL,
+        timeoutMs: 20000,
+      });
+      tomaByPhoto.push(classified.label);
+      routingCost.usd += classified.costUsd;
+      routingCost.tokens.input += classified.tokens.input;
+      routingCost.tokens.output += classified.tokens.output;
+      routingCost.tokens.total += classified.tokens.total;
+    } catch (error) {
+      console.error(
+        'Toma classification failed, judging the photo with the full catalog:',
+        error instanceof Error ? error.message : String(error),
+      );
+      tomaByPhoto.push(null);
+    }
+  }
+
+  // 2. Cada foto se juzga solo contra los criterios de su toma.
+  for (let i = 0; i < photos.length; i += 1) {
+    const photoConfig = routingEnabled ? configForToma(config, tomaByPhoto[i]) : config;
+    results.push(await judgePhoto(photos[i], photoConfig, options));
   }
 
   const rawResponse = aggregateRawResponses(results.map((r) => r.rawResponse));
@@ -224,6 +282,31 @@ export async function analyzeVisit(
     }
   }
 
+  // Lo que el ruteo aportó: tomas reconocidas, tomas que la visita no trajo y
+  // cuántos criterios se quedan sin veredicto justo por eso.
+  const seenTomas = new Set(tomaByPhoto.filter((label): label is string => Boolean(label)));
+  const missingTomas = routingEnabled ? index.labels.filter((label) => !seenTomas.has(label)) : [];
+  const criteriaMissingToma = missingTomas.reduce(
+    (sum, label) => sum + (index.byToma.get(label)?.length ?? 0),
+    0,
+  );
+  const routing: VisitRoutingReport = {
+    enabled: routingEnabled,
+    byPhoto: tomaByPhoto,
+    missingTomas,
+    criteriaMissingToma,
+    totalCriteria: config.evaluationAreas.reduce((sum, area) => sum + area.criteria.length, 0),
+  };
+
+  const finalRetakeReasons = [...retakeReasons];
+  if (routingEnabled && missingTomas.length > 0) {
+    const shown = missingTomas.slice(0, 5).join(', ');
+    const rest = missingTomas.length > 5 ? ` y ${missingTomas.length - 5} más` : '';
+    finalRetakeReasons.push(
+      `Faltan ${missingTomas.length} tomas del recorrido: ${shown}${rest}. Sin esa toma no se puede juzgar ${criteriaMissingToma} criterio${criteriaMissingToma === 1 ? '' : 's'}.`,
+    );
+  }
+
   const result: EngineV3Result = {
     areas: areaResults,
     globalScore,
@@ -232,7 +315,7 @@ export async function analyzeVisit(
     coverage,
     rubricCoverage,
     retakeRequired,
-    retakeReasons,
+    retakeReasons: finalRetakeReasons,
     globalScoringMethod: config.globalScoringMethod,
     escalations: [],
     summary: rawResponse.summary,
@@ -248,12 +331,13 @@ export async function analyzeVisit(
     result,
     recovered: { criteria: recoveredKeys.size, byArea },
     fallbackPhotos: results.filter((r) => r.fallback).length,
+    routing,
     tokens: {
-      input: results.reduce((s, r) => s + r.tokens.input, 0),
-      output: results.reduce((s, r) => s + r.tokens.output, 0),
-      total: results.reduce((s, r) => s + r.tokens.total, 0),
+      input: results.reduce((s, r) => s + r.tokens.input, 0) + routingCost.tokens.input,
+      output: results.reduce((s, r) => s + r.tokens.output, 0) + routingCost.tokens.output,
+      total: results.reduce((s, r) => s + r.tokens.total, 0) + routingCost.tokens.total,
     },
-    costUsd: results.reduce((s, r) => s + r.costUsd, 0),
+    costUsd: results.reduce((s, r) => s + r.costUsd, 0) + routingCost.usd,
     processingTimeMs: Date.now() - startedAt,
   };
 }

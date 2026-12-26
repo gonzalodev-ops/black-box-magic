@@ -46,6 +46,105 @@ function normalize<T extends { weight: number }>(items: T[]): T[] {
   }));
 }
 
+
+/**
+ * Las 12 tomas del recorrido, tal como quedaron en el protocolo que vio el
+ * cliente. `label` y `detail` son el texto que lee el promotor en la página: no
+ * se renombran. `criteria` son los ids del catálogo que cubre cada toma; entre
+ * las doce cubren los 31 criterios.
+ */
+export const MVP_TOMAS: ReadonlyArray<{
+  id: string;
+  label: string;
+  detail: string;
+  criteria: string[];
+}> = [
+  {
+    id: 'toma_01_fachada_frente',
+    label: 'Fachada de frente',
+    detail: 'Desde la banqueta, de esquina a esquina, con el rótulo y las marcas legibles.',
+    criteria: ['fachada_frente_completa'],
+  },
+  {
+    id: 'toma_02_fachada_trasera_patio',
+    label: 'Fachada trasera y patio trasero',
+    detail: 'El inmueble por atrás y el patio de atrás, con lo que se guarda ahí.',
+    criteria: ['fachada_trasera', 'patio_trasero_ordenado'],
+  },
+  {
+    id: 'toma_03_estacionamiento_recepcion_patio',
+    label: 'Estacionamiento, recepción de vehículos y patio frente',
+    detail:
+      'Desde la calle hacia adentro: el señalamiento de la Trimarca, la recepción de vehículos, el patio de enfrente y el área de atención a clientes.',
+    criteria: [
+      'estacionamiento_trimarca',
+      'recepcion_vehiculos_despejada',
+      'patio_frente_ordenado',
+      'atencion_clientes_patio',
+    ],
+  },
+  {
+    id: 'toma_04_cuarto_residuos',
+    label: 'Cuarto de residuos peligrosos',
+    detail: 'El cuarto o jaula completo, con los contenedores dentro.',
+    criteria: ['cuarto_residuos'],
+  },
+  {
+    id: 'toma_05_taller_equipo',
+    label: 'Taller y equipo',
+    detail: 'El área de trabajo con la rampa, la alineadora y el otro perfil montados.',
+    criteria: ['taller_equipo_ordenado', 'rampa_alineadora', 'alineadora_otro_perfil'],
+  },
+  {
+    id: 'toma_06_desmontadora_torno',
+    label: 'Desmontadora y torno de rectificado',
+    detail: 'Un encuadre donde se vean las dos máquinas; si el taller es grande, dos tomas.',
+    criteria: ['desmontadora', 'torno_rectificado'],
+  },
+  {
+    id: 'toma_07_almacen_entrada',
+    label: 'Almacén: entrada y acomodo',
+    detail: 'Desde la entrada del almacén, por el pasillo, con los anaqueles a los lados.',
+    criteria: ['almacen_por_medida', 'acomodo_producto_almacen', 'entrada_almacen'],
+  },
+  {
+    id: 'toma_08_almacen_etiquetas',
+    label: 'Almacén: etiquetas del producto',
+    detail:
+      'Plano cercano de una llanta con la etiqueta de Multillantas Nieto y la del fabricante legibles.',
+    criteria: ['etiqueta_multillantas', 'identificacion_fabricante'],
+  },
+  {
+    id: 'toma_09_mostrador_caja_precios',
+    label: 'Mostrador, caja y lista de precios',
+    detail: 'Desde el lado del cliente: mostrador, caja y la lista de precios legible.',
+    criteria: ['mostrador_ordenado', 'lista_precios'],
+  },
+  {
+    id: 'toma_10_recepcion_asesor',
+    label: 'Recepción con el asesor, uniforme y checador',
+    detail: 'A quien atiende de frente y con el uniforme, y el checador con su registro del día.',
+    criteria: ['asesor_uniformado', 'uniforme_completo', 'checador'],
+  },
+  {
+    id: 'toma_11_sala_banos_oficina',
+    label: 'Sala de espera, baños y oficina',
+    detail: 'Cuatro encuadres: la sala, el interior de cada baño y la oficina.',
+    criteria: ['sala_espera', 'oficina_ordenada', 'bano_damas', 'bano_caballeros', 'bano_sala_espera'],
+  },
+  {
+    id: 'toma_12_piso_venta_marca',
+    label: 'Piso de venta: publicidad y material de marca',
+    detail: 'De frente a la exhibición, con las tres marcas surtidas y la publicidad colgada.',
+    criteria: ['publicidad_vigente', 'material_marca', 'tres_marcas_exhibidas'],
+  },
+];
+
+/** `criterionId` → id de la toma que lo cubre. */
+const TOMA_BY_CRITERION = new Map<string, string>(
+  MVP_TOMAS.flatMap((toma) => toma.criteria.map((criterionId) => [criterionId, toma.id] as [string, string])),
+);
+
 const AREA_SEEDS: AreaSeed[] = [
   {
     id: 'fachada_estacionamiento',
@@ -374,7 +473,10 @@ const AREAS: EvaluationArea[] = normalize(AREA_SEEDS).map((area) => ({
   name: area.name,
   description: area.description,
   weight: area.weight,
-  criteria: normalize(area.criteria),
+  criteria: normalize(area.criteria).map((criterion) => ({
+    ...criterion,
+    toma: TOMA_BY_CRITERION.get(criterion.id),
+  })),
 }));
 
 export const MULTILLANTAS_MVP_CONFIG: ClientConfig = {

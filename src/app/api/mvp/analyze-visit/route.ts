@@ -40,6 +40,8 @@ interface RawPhoto {
   image?: unknown;
   mime_type?: unknown;
   photo_type?: unknown;
+  /** Toma del recorrido que el promotor eligió para esta foto. */
+  toma?: unknown;
 }
 
 export async function POST(request: NextRequest) {
@@ -154,6 +156,7 @@ export async function POST(request: NextRequest) {
       imageBase64: normalized.imageBase64,
       mimeType: normalized.mimeType,
       photoType: normalizePhotoType(raw.photo_type),
+      toma: typeof raw.toma === 'string' ? raw.toma : null,
     });
   }
 

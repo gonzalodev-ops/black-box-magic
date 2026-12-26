@@ -83,6 +83,11 @@ export interface EvaluationCriterion {
   weight: number;
   critical: boolean; // if failed, entire area fails
   scaleRange?: [number, number]; // for type 'scale' (e.g., [1, 5])
+  /**
+   * Toma del recorrido que cubre este criterio (id de `MVP_TOMAS`). El promotor
+   * elige la toma de cada foto y el criterio se juzga solo con sus tomas.
+   */
+  toma?: string;
 }
 
 export interface ReferenceImage {

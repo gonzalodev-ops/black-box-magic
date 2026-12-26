@@ -17,7 +17,16 @@
 
 import { calculateGlobalScore, runSinglePass, scoreArea } from '@/lib/engine/analyzer';
 import { DEFAULT_DESCRIBE_MODEL, runTwoPass, type TwoPassResult } from '@/lib/engine/two-pass';
-import { buildTomaIndex, classifyPhotoToma, configForToma } from '@/lib/engine/visit-routing';
+import {
+  buildTomaIndex,
+  classifyPhotoToma,
+  configForToma,
+  configForTomas,
+  matchTomaLabel,
+  tomaDisplayName,
+  tomaLabelOf,
+} from '@/lib/engine/visit-routing';
+import { MVP_TOMAS } from '@/lib/engine/mvp/multillantas-mvp-config';
 import { selectAreasForPhotoType } from '@/lib/engine/photo-type';
 import type {
   ClientConfig,
@@ -31,6 +40,8 @@ export interface VisitPhoto {
   imageBase64: string;
   mimeType: string;
   photoType?: string | null;
+  /** Toma del recorrido que el promotor eligió para esta foto. */
+  toma?: string | null;
 }
 
 export interface VisitAnalysis {
@@ -66,6 +77,10 @@ export interface VisitRoutingReport {
   criteriaMissingToma: number;
   /** Criterios del catálogo en total. */
   totalCriteria: number;
+  /** Criterios sobre los que se calculó el puntaje (los que la visita cubrió). */
+  coveredCriteria: number;
+  /** Criterios de lo cubierto que recibieron veredicto. */
+  judgedCriteria: number;
 }
 
 export interface VisitOptions {
@@ -204,7 +219,8 @@ export async function analyzeVisit(
 ): Promise<VisitAnalysis> {
   const startedAt = Date.now();
   const results: TwoPassResult[] = [];
-  const index = buildTomaIndex(config.evaluationAreas);
+  const display = new Map(MVP_TOMAS.map((toma) => [toma.id, toma.label]));
+  const index = buildTomaIndex(config.evaluationAreas, display);
   const routingEnabled = index.usable && (options.routing ?? resolveVisitRouting());
   const routingCost = { usd: 0, tokens: { input: 0, output: 0, total: 0 } };
   const tomaByPhoto: Array<string | null> = [];
@@ -216,6 +232,13 @@ export async function analyzeVisit(
       tomaByPhoto.push(null);
       continue;
     }
+    // 1.a La toma que eligió el promotor manda: no se adivina nada.
+    const chosen = matchTomaLabel(index.labels, photo.toma ?? null, index.display);
+    if (chosen) {
+      tomaByPhoto.push(chosen);
+      continue;
+    }
+    // 1.b Sin toma elegida, se clasifica (sugerencia). Si falla, catálogo completo.
     try {
       const classified = await classifyPhotoToma(photo.imageBase64, photo.mimeType, index.labels, {
         apiKey: options.openrouterApiKey,
@@ -244,23 +267,37 @@ export async function analyzeVisit(
 
   const rawResponse = aggregateRawResponses(results.map((r) => r.rawResponse));
 
-  // Las áreas que se puntúan son las que la visita trajo, con el mismo filtro
-  // por tipo de foto que usa el motor de una sola foto.
+  // Las áreas que se puntúan son las que la visita cubrió, con el mismo filtro
+  // por tipo de foto que usa el motor de una sola foto. Se califica sobre lo
+  // que la visita trajo: una toma que no llegó no es una falla del criterio, es
+  // una toma que falta, y no debe arrastrar el puntaje a cero.
+  const seenTomas = new Set(tomaByPhoto.filter((label): label is string => Boolean(label)));
+  const judgedTomas = new Set<string>();
+  for (const area of rawResponse.areas) {
+    for (const criterion of area.criteria) {
+      if ((criterion.status ?? 'not_visible') === 'not_visible') continue;
+      const label = index.byCriterion.get(criterion.criterionId);
+      if (label) judgedTomas.add(label);
+    }
+  }
+  const coveredLabels = new Set<string>([...seenTomas, ...judgedTomas]);
+  const scoringConfig =
+    routingEnabled && coveredLabels.size > 0 ? configForTomas(config, coveredLabels) : config;
   const selection = selectAreasForPhotoType(
-    config.evaluationAreas,
+    scoringConfig.evaluationAreas,
     photos.find((p) => p.photoType)?.photoType ?? null,
   );
 
   const areaResults = selection.areas.map((area) => {
     const rawArea = rawResponse.areas.find((a) => a.areaId === area.id);
-    const { areaResult } = scoreArea(area, rawArea?.criteria ?? [], config.passingScore ?? 70, {
-      minCoverage: config.minCoverage,
+    const { areaResult } = scoreArea(area, rawArea?.criteria ?? [], scoringConfig.passingScore ?? 70, {
+      minCoverage: scoringConfig.minCoverage,
     });
     return areaResult;
   });
 
   const { globalScore, passed, outcome, coverage, rubricCoverage, retakeRequired, retakeReasons } =
-    calculateGlobalScore(areaResults, config);
+    calculateGlobalScore(areaResults, scoringConfig);
 
   // Un criterio cuenta como recuperado cuando al menos una foto no lo veía y
   // la visita sí lo resolvió. Se cuenta una vez por criterio: antes se sumaba
@@ -285,7 +322,6 @@ export async function analyzeVisit(
 
   // Lo que el ruteo aportó: tomas reconocidas, tomas que la visita no trajo y
   // cuántos criterios se quedan sin veredicto justo por eso.
-  const seenTomas = new Set(tomaByPhoto.filter((label): label is string => Boolean(label)));
   const missingTomas = routingEnabled ? index.labels.filter((label) => !seenTomas.has(label)) : [];
   const criteriaMissingToma = missingTomas.reduce(
     (sum, label) => sum + (index.byToma.get(label)?.length ?? 0),
@@ -297,14 +333,20 @@ export async function analyzeVisit(
     missingTomas,
     criteriaMissingToma,
     totalCriteria: config.evaluationAreas.reduce((sum, area) => sum + area.criteria.length, 0),
+    coveredCriteria: scoringConfig.evaluationAreas.reduce((sum, area) => sum + area.criteria.length, 0),
+    judgedCriteria: rawResponse.areas.reduce(
+      (sum, area) => sum + area.criteria.filter((c) => (c.status ?? 'not_visible') !== 'not_visible').length,
+      0,
+    ),
   };
 
   const finalRetakeReasons = [...retakeReasons];
   if (routingEnabled && missingTomas.length > 0) {
-    const shown = missingTomas.slice(0, 5).join(', ');
-    const rest = missingTomas.length > 5 ? ` y ${missingTomas.length - 5} más` : '';
+    const names = missingTomas.map((id) => tomaDisplayName(index, id));
+    const shown = names.slice(0, 5).join(', ');
+    const rest = names.length > 5 ? ` y ${names.length - 5} más` : '';
     finalRetakeReasons.push(
-      `Faltan ${missingTomas.length} tomas del recorrido: ${shown}${rest}. Sin esa toma no se puede juzgar ${criteriaMissingToma} criterio${criteriaMissingToma === 1 ? '' : 's'}.`,
+      `Faltan ${missingTomas.length} tomas del recorrido: ${shown}${rest}. Con ellas se juzgarían ${criteriaMissingToma} criterio${criteriaMissingToma === 1 ? '' : 's'} más.`,
     );
   }
 

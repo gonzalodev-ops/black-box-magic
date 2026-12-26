@@ -23,8 +23,53 @@ import type { ClientConfig, EvaluationArea, EvaluationCriterion } from '@/types/
 /** Marca con la que la rúbrica nombra la toma de la que sale cada criterio. */
 export const TOMA_MARKER = 'Foto del recorrido:';
 
-/** Etiqueta de la toma de un criterio, o `null` si la rúbrica no la trae. */
+/** Forma comparable de una etiqueta: sin acentos, minúsculas, espacios simples. */
+export function normalizeTomaLabel(label: string): string {
+  return label
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Empareja lo que mandó la página con una etiqueta del catálogo. Acepta la
+ * etiqueta exacta, su forma normalizada o el número de la toma ("7").
+ */
+export function matchTomaLabel(
+  labels: string[],
+  candidate: string | null | undefined,
+  display?: Map<string, string>,
+): string | null {
+  if (!candidate) return null;
+  const raw = candidate.trim();
+  if (raw.length === 0) return null;
+  const asNumber = Number(raw);
+  if (Number.isInteger(asNumber) && asNumber >= 1 && asNumber <= labels.length) {
+    return labels[asNumber - 1];
+  }
+  const wanted = normalizeTomaLabel(raw);
+  const exact = labels.find((label) => normalizeTomaLabel(label) === wanted);
+  if (exact) return exact;
+  if (display) {
+    const byName = labels.find((label) => normalizeTomaLabel(display.get(label) ?? '') === wanted);
+    if (byName) return byName;
+  }
+  const partial = labels.find((label) => {
+    const normal = normalizeTomaLabel(label);
+    const name = normalizeTomaLabel(display?.get(label) ?? '');
+    return normal.includes(wanted) || wanted.includes(normal) || (name.length > 0 && (name.includes(wanted) || wanted.includes(name)));
+  });
+  return partial ?? null;
+}
+
+/**
+ * Toma de un criterio: el id que trae la configuración o, si no lo trae, el pie
+ * de foto que la rúbrica nombra al final de la descripción.
+ */
 export function tomaLabelOf(criterion: EvaluationCriterion): string | null {
+  if (criterion.toma) return criterion.toma;
   const text = criterion.description ?? '';
   const at = text.indexOf(TOMA_MARKER);
   if (at === -1) return null;
@@ -37,8 +82,10 @@ export function tomaLabelOf(criterion: EvaluationCriterion): string | null {
 
 /** Criterios agrupados por toma, en el orden en que aparecen en el catálogo. */
 export interface TomaIndex {
-  /** Tomas distintas del catálogo, en orden. */
+  /** Ids de las tomas distintas del catálogo, en orden. */
   labels: string[];
+  /** Id de toma → nombre que lee el promotor. */
+  display: Map<string, string>;
   /** `criterionId` → toma. */
   byCriterion: Map<string, string>;
   /** Toma → criterios que cubre. */
@@ -47,8 +94,17 @@ export interface TomaIndex {
   usable: boolean;
 }
 
-export function buildTomaIndex(areas: EvaluationArea[]): TomaIndex {
+/** Nombre visible de una toma, para los mensajes de la página. */
+export function tomaDisplayName(index: TomaIndex, id: string): string {
+  return index.display.get(id) ?? id;
+}
+
+export function buildTomaIndex(
+  areas: EvaluationArea[],
+  display?: Map<string, string>,
+): TomaIndex {
   const labels: string[] = [];
+  const names = new Map<string, string>(display ?? []);
   const byCriterion = new Map<string, string>();
   const byToma = new Map<string, EvaluationCriterion[]>();
 
@@ -65,7 +121,7 @@ export function buildTomaIndex(areas: EvaluationArea[]): TomaIndex {
     }
   }
 
-  return { labels, byCriterion, byToma, usable: labels.length > 1 };
+  return { labels, display: names, byCriterion, byToma, usable: labels.length > 1 };
 }
 
 /**
@@ -74,9 +130,23 @@ export function buildTomaIndex(areas: EvaluationArea[]): TomaIndex {
  */
 export function configForToma(config: ClientConfig, label: string | null): ClientConfig {
   if (!label) return config;
+  return configForTomas(config, [label]);
+}
+
+/**
+ * Copia de la configuración con solo los criterios de las tomas pedidas. Es la
+ * base del puntaje: se califica sobre lo que la visita cubrió, no sobre el
+ * catálogo completo.
+ */
+export function configForTomas(config: ClientConfig, labels: Iterable<string>): ClientConfig {
+  const wanted = new Set(Array.from(labels, (label) => normalizeTomaLabel(label)));
+  if (wanted.size === 0) return config;
   const areas: EvaluationArea[] = [];
   for (const area of config.evaluationAreas) {
-    const criteria = area.criteria.filter((criterion) => tomaLabelOf(criterion) === label);
+    const criteria = area.criteria.filter((criterion) => {
+      const label = tomaLabelOf(criterion);
+      return label !== null && wanted.has(normalizeTomaLabel(label));
+    });
     if (criteria.length === 0) continue;
     areas.push({ ...area, criteria });
   }

@@ -62,6 +62,8 @@ interface PreparedPhoto {
   base64: string;
   mimeType: string;
   previewUrl: string;
+  /** Toma del recorrido que el promotor eligió para esta foto. */
+  toma: string;
 }
 
 type SendResult = { payload: AnalyzeResponse } | { error: string };
@@ -163,6 +165,7 @@ async function sendVisit(photos: PreparedPhoto[], photoType: string): Promise<Se
           image: photo.base64,
           mime_type: photo.mimeType,
           photo_type: photoType,
+          toma: photo.toma || null,
         })),
       }),
       signal: controller.signal,
@@ -192,6 +195,8 @@ export default function MvpPage() {
   const [response, setResponse] = useState<AnalyzeResponse | null>(null);
   const [visitEnabled, setVisitEnabled] = useState(false);
   const [maxPhotos, setMaxPhotos] = useState(1);
+  /** Tomas del recorrido, en el orden del protocolo. */
+  const [tomas, setTomas] = useState<Array<{ id: string; label: string; detail: string }>>([]);
 
   // El modo de visita se pregunta al servidor: es el mismo interruptor que
   // enciende el motor en dos pasadas. Si la llamada falla, la pantalla se queda
@@ -204,6 +209,14 @@ export default function MvpPage() {
         if (cancelled || !payload?.visit) return;
         setVisitEnabled(true);
         setMaxPhotos(typeof payload.max_photos === 'number' ? payload.max_photos : MAX_PHOTOS);
+        if (Array.isArray(payload.tomas)) {
+          setTomas(
+            payload.tomas.filter(
+              (t: unknown): t is { id: string; label: string; detail: string } =>
+                typeof t === 'object' && t !== null && typeof (t as { id?: unknown }).id === 'string',
+            ),
+          );
+        }
       })
       .catch(() => {
         /* se queda en el modo de una foto */
@@ -255,6 +268,7 @@ export default function MvpPage() {
             base64: encoded.base64,
             mimeType: encoded.mimeType,
             previewUrl: URL.createObjectURL(file),
+            toma: '',
           });
         } catch {
           setError('No se pudo preparar esa foto. Intenta con otra.');
@@ -269,6 +283,13 @@ export default function MvpPage() {
     [limit, photos.length, visitEnabled],
   );
 
+  const setPhotoToma = useCallback((index: number, toma: string) => {
+    setPhotos((current) => current.map((photo, position) => (position === index ? { ...photo, toma } : photo)));
+    setResponse(null);
+    setError(null);
+    setStatus('idle');
+  }, []);
+
   const removePhoto = useCallback((index: number) => {
     setPhotos((current) => {
       const photo = current[index];
@@ -281,8 +302,14 @@ export default function MvpPage() {
     setStatus('idle');
   }, []);
 
+  const missingToma = visitEnabled && tomas.length > 0 ? photos.some((photo) => !photo.toma) : false;
+
   const analyze = useCallback(async () => {
     if (photos.length === 0) return;
+    if (visitEnabled && tomas.length > 0 && photos.some((photo) => !photo.toma)) {
+      setError('Elige la toma del recorrido en cada foto. Así cada criterio se juzga con la foto que le toca.');
+      return;
+    }
     setStatus('analyzing');
     setError(null);
     setNotice(null);
@@ -319,7 +346,7 @@ export default function MvpPage() {
     } finally {
       clearInterval(timer);
     }
-  }, [photos, photoType, visitEnabled]);
+  }, [photos, photoType, visitEnabled, tomas.length]);
 
   const result = response?.result;
   const criteria = result?.areas.flatMap((area) => area.criteria) ?? [];
@@ -399,6 +426,29 @@ export default function MvpPage() {
                 >
                   ×
                 </button>
+                {visitEnabled && tomas.length > 0 && (
+                  <label className="mvp__shot-toma">
+                    <span>Toma {index + 1}</span>
+                    <select
+                      value={photo.toma}
+                      onChange={(event) => setPhotoToma(index, event.target.value)}
+                      disabled={status === 'analyzing'}
+                      aria-label={`Toma del recorrido de la foto ${index + 1}`}
+                    >
+                      <option value="">¿Qué toma es?</option>
+                      {tomas.map((toma, position) => (
+                        <option key={toma.id} value={toma.id}>
+                          {position + 1}. {toma.label}
+                        </option>
+                      ))}
+                    </select>
+                    {photo.toma && (
+                      <small className="mvp__shot-detail">
+                        {tomas.find((toma) => toma.id === photo.toma)?.detail}
+                      </small>
+                    )}
+                  </label>
+                )}
               </figure>
             ))}
           </div>
@@ -422,20 +472,23 @@ export default function MvpPage() {
             </div>
           )}
 
-          <label className="mvp__field">
-            <span>Tipo de foto (opcional)</span>
-            <select value={photoType} onChange={(event) => setPhotoType(event.target.value)}>
-              {MVP_PHOTO_TYPES.map((type) => (
-                <option key={type.value} value={type.value}>
-                  {type.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          {visitEnabled && photos.length > 1 && (
+          {tomas.length === 0 && (
+            <label className="mvp__field">
+              <span>Tipo de foto (opcional)</span>
+              <select value={photoType} onChange={(event) => setPhotoType(event.target.value)}>
+                {MVP_PHOTO_TYPES.map((type) => (
+                  <option key={type.value} value={type.value}>
+                    {type.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {visitEnabled && tomas.length > 0 && (
             <p className="mvp__hint">
-              Si las fotos son de zonas distintas, déjalo en «No sé / otra»: cada una se juzga
-              contra todo el catálogo y entre todas cubren más criterios.
+              {missingToma
+                ? 'Falta elegir la toma en alguna foto. Cada criterio se juzga solo con la foto de su toma.'
+                : 'Elige en cada foto la toma del recorrido a la que corresponde. Cada criterio se juzga solo con su toma; si falta una toma, el resultado dice cuál.'}
             </p>
           )}
 
@@ -694,6 +747,23 @@ export default function MvpPage() {
           height: 100%;
           object-fit: cover;
           display: block;
+        }
+        .mvp__shot-toma {
+          display: flex;
+          flex-direction: column;
+          gap: 0.25rem;
+          font-size: 0.72rem;
+          color: var(--gris);
+        }
+        .mvp__shot-toma select {
+          width: 100%;
+          font-size: 0.78rem;
+          padding: 0.35rem;
+        }
+        .mvp__shot-detail {
+          font-size: 0.68rem;
+          line-height: 1.25;
+          color: var(--gris);
         }
         .mvp__shot-remove {
           position: absolute;

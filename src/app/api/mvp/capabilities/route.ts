@@ -23,6 +23,7 @@ export async function GET() {
       ok: true,
       visit: capabilities.visit,
       max_photos: capabilities.maxPhotos,
+      tomas: capabilities.tomas,
       engine: capabilities.engine,
     },
     { headers: { 'Cache-Control': 'no-store' } },

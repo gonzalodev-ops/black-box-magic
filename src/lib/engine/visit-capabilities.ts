@@ -12,6 +12,7 @@
  */
 
 import { resolveEngineMode } from '@/lib/engine/analyzer';
+import { MVP_TOMAS } from '@/lib/engine/mvp/multillantas-mvp-config';
 
 /** Tope de fotos por visita, compartido por la página y el endpoint. */
 export const MAX_VISIT_PHOTOS = 12;
@@ -21,6 +22,12 @@ export interface VisitCapabilities {
   visit: boolean;
   maxPhotos: number;
   engine: 'single' | 'two-pass';
+  /**
+   * Tomas del recorrido, en el orden del protocolo. El promotor elige una por
+   * foto; el motor juzga cada criterio solo contra su toma. `detail` es lo que
+   * la página le muestra para que no tenga que adivinar cuál es la 7.
+   */
+  tomas: Array<{ id: string; label: string; detail: string }>;
 }
 
 export function visitCapabilities(env: NodeJS.ProcessEnv = process.env): VisitCapabilities {
@@ -29,5 +36,6 @@ export function visitCapabilities(env: NodeJS.ProcessEnv = process.env): VisitCa
     visit: engine === 'two-pass',
     maxPhotos: MAX_VISIT_PHOTOS,
     engine,
+    tomas: MVP_TOMAS.map((toma) => ({ id: toma.id, label: toma.label, detail: toma.detail })),
   };
 }

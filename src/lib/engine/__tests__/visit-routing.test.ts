@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { buildTomaIndex, configForToma, tomaLabelOf } from '@/lib/engine/visit-routing';
+import {
+  buildTomaIndex,
+  configForToma,
+  configForTomas,
+  matchTomaLabel,
+  tomaLabelOf,
+} from '@/lib/engine/visit-routing';
 import { resolveVisitRouting } from '@/lib/engine/visit-aggregation';
 import { MULTILLANTAS_MVP_CONFIG } from '@/lib/engine/mvp/multillantas-mvp-config';
 
@@ -34,6 +40,26 @@ describe('ruteo por toma', () => {
   it('sin toma reconocida deja el catálogo completo', () => {
     const filtered = configForToma(MULTILLANTAS_MVP_CONFIG, null);
     expect(filtered).toBe(MULTILLANTAS_MVP_CONFIG);
+  });
+
+  it('empareja la toma que manda la pagina sin acentos ni mayusculas', () => {
+    const index = buildTomaIndex(AREAS);
+    const label = index.labels[0];
+    expect(matchTomaLabel(index.labels, label)).toBe(label);
+    expect(matchTomaLabel(index.labels, label.toUpperCase())).toBe(label);
+    expect(matchTomaLabel(index.labels, '1')).toBe(label);
+    expect(matchTomaLabel(index.labels, '')).toBeNull();
+    expect(matchTomaLabel(index.labels, null)).toBeNull();
+  });
+
+  it('arma el catalogo de varias tomas a la vez', () => {
+    const index = buildTomaIndex(AREAS);
+    const two = index.labels.slice(0, 2);
+    const filtered = configForTomas(MULTILLANTAS_MVP_CONFIG, two);
+    const criteria = filtered.evaluationAreas.flatMap((area) => area.criteria);
+    const expected = two.reduce((sum, label) => sum + index.byToma.get(label)!.length, 0);
+    expect(criteria.length).toBe(expected);
+    for (const criterion of criteria) expect(two).toContain(tomaLabelOf(criterion));
   });
 
   it('el ruteo viene encendido y se apaga con BBM_VISIT_ROUTING=off', () => {

@@ -22,6 +22,7 @@ import {
   callDecisions,
   type ChatContentPart,
   type DecisionQuestion,
+  type DecisionsRequest,
   type DecisionsResult,
 } from '@/lib/engine/openrouter';
 import { selectAreasForPhotoType } from '@/lib/engine/photo-type';
@@ -389,7 +390,7 @@ export async function runTwoPass(
   // 1. Decision pass — verdicts only. Con autovoto se pregunta varias veces y
   // se queda la mayoría por criterio.
   const votes = Math.min(MAX_DECISION_VOTES, Math.max(1, options.decisionVotes ?? resolveDecisionVotes()));
-  const decisionRequest = {
+  const decisionRequest: DecisionsRequest = {
     apiKey: options.apiKey,
     model: decisionModel,
     // The catalog travels as a plain string part, the shape the Decisions API

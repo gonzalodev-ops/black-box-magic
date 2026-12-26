@@ -159,6 +159,8 @@ export interface TwoPassResult {
   describeModel: string;
   /** `true` cuando la foto se juzgó con el motor de una pasada por una falla del de dos. */
   fallback?: boolean;
+  /** Hechos concretos que el inventario reconoció en la foto. Vacío si el inventario falló. */
+  inventory?: string[];
 }
 
 // ─── Catalog text (shared input) ───
@@ -232,17 +234,21 @@ export function buildCatalogState(
 }
 
 /** One `choice` question per criterion, keyed by criterion id. */
+export const INVENTORY_RULE =
+  'Califica SOLO con el INVENTARIO de la foto. Si un hecho del inventario muestra lo que el criterio pide, cumple. Si muestra lo contrario, no_cumple. Si el inventario no menciona lo que el criterio pide, no_se_ve.';
+
 export function buildDecisionQuestions(
   areas: EvaluationArea[],
   variant: DecisionPromptVariant = 'gemini',
+  hasInventory = false,
 ): DecisionQuestion[] {
   return areas.flatMap((area) =>
     area.criteria.map((criterion) => ({
       id: criterion.id,
       instructions:
         variant === 'jev'
-          ? `¿Se cumple "${criterion.name}" (${area.name})? ${criterion.description} Si no se ve en la foto, no_se_ve.`
-          : `En la foto del punto de venta, ¿se cumple el criterio "${criterion.name}" del área "${area.name}"? ${criterion.description} Si la foto no muestra lo necesario para juzgarlo, responde no_se_ve.`,
+          ? `¿Se cumple "${criterion.name}" (${area.name})? ${criterion.description} Si no se ve en la foto, no_se_ve.${hasInventory ? ` ${INVENTORY_RULE}` : ''}`
+          : `En la foto del punto de venta, ¿se cumple el criterio "${criterion.name}" del área "${area.name}"? ${criterion.description} Si la foto no muestra lo necesario para juzgarlo, responde no_se_ve.${hasInventory ? ` ${INVENTORY_RULE}` : ''}`,
       criteria: VERDICT_CRITERIA,
     })),
   );
@@ -376,6 +382,50 @@ export function parseDescriptions(text: string): Record<string, string> {
   return out;
 }
 
+// ─── Inventory pass ───
+
+/**
+ * Inventario: antes de calificar, la foto se convierte en una lista de hechos
+ * concretos. Los criterios se califican contra esos hechos, así "no se ve"
+ * significa "no está en lo que la foto muestra" y no "no me atrevo".
+ */
+export function buildInventoryPrompt(): string {
+  return [
+    'Eres un inspector visual de puntos de venta de llantas.',
+    'Recibes UNA foto. Antes de calificar nada, haz un inventario de lo que la foto muestra.',
+    '',
+    'Reglas:',
+    '- Solo hechos concretos y verificables: qué equipo se ve, qué llantas y cómo están acomodadas, qué rótulos y marcas se leen, qué muebles y mostradores hay, qué papeles u objetos están en el piso o sobre superficies, si hay personas y qué ropa traen, puertas, paredes, pisos, vehículos.',
+    '- Sin calificar: no digas si está bien, mal, ordenado, sucio ni completo.',
+    '- Nada que la foto no muestre. Si no se ve, no se menciona. No supongas lo que hay fuera de cuadro.',
+    '- Cada hecho en una línea corta, en español de Latinoamérica.',
+    '',
+    'Responde SOLO con este JSON, sin markdown:',
+    '{"hechos": ["<hecho>", "<hecho>"]}',
+  ].join('\n');
+}
+
+export function parseInventory(text: string): string[] {
+  const cleaned = text.trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(cleaned);
+  } catch {
+    return [];
+  }
+  const container = parsed as { hechos?: unknown; facts?: unknown };
+  const list = container.hechos ?? container.facts;
+  if (!Array.isArray(list)) return [];
+  const out: string[] = [];
+  for (const item of list) {
+    if (typeof item !== 'string') continue;
+    const line = item.replace(/\s+/g, ' ').trim();
+    if (line.length === 0) continue;
+    out.push(line.length > 200 ? `${line.slice(0, 197)}…` : line);
+  }
+  return out.slice(0, 24);
+}
+
 // ─── Orchestration ───
 
 export async function runTwoPass(
@@ -393,16 +443,61 @@ export async function runTwoPass(
   const selection = selectAreasForPhotoType(config.evaluationAreas, options.photoType);
   const dataUrl = `data:${mimeType};base64,${imageBase64}`;
 
+  // 0. Inventory pass — la foto se convierte en hechos concretos antes de
+  // calificar. Si falla, se sigue como antes (sin inventario).
+  let inventory: string[] = [];
+  let inventoryUsage = { input: 0, output: 0, total: 0, costUsd: 0 };
+  try {
+    const inventoryResult = await callChat({
+      apiKey: options.apiKey,
+      model: describeModel,
+      messages: [
+        {
+          role: 'system',
+          content:
+            'Inventarias lo que una foto muestra, en hechos concretos y sin calificar. Nunca mencionas algo que la foto no muestra.',
+        },
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: buildInventoryPrompt() },
+            { type: 'image_url', image_url: { url: dataUrl } },
+          ],
+        },
+      ],
+      reasoningEffort: options.reasoningEffort ?? 'none',
+      maxTokens: 900,
+      timeoutMs,
+    });
+    inventory = parseInventory(inventoryResult.text);
+    inventoryUsage = {
+      input: inventoryResult.usage.input,
+      output: inventoryResult.usage.output,
+      total: inventoryResult.usage.total,
+      costUsd: inventoryResult.usage.costUsd ?? 0,
+    };
+  } catch (error) {
+    console.error('Two-pass inventory failed:', error instanceof Error ? error.message : error);
+    inventory = [];
+  }
+
   // 1. Decision pass — verdicts only. Con autovoto se pregunta varias veces y
-  // se queda la mayoría por criterio.
+  // se queda la mayoría por criterio. Con inventario, el estado lleva los
+  // hechos de la foto y las preguntas piden calificar contra ellos.
   const votes = Math.min(MAX_DECISION_VOTES, Math.max(1, options.decisionVotes ?? resolveDecisionVotes()));
+  const catalogState =
+    inventory.length > 0
+      ? `${buildCatalogState(selection.areas, variant)}\n\n## INVENTARIO DE LA FOTO\n${inventory
+          .map((fact) => `- ${fact}`)
+          .join('\n')}`
+      : buildCatalogState(selection.areas, variant);
   const decisionRequest: DecisionsRequest = {
     apiKey: options.apiKey,
     model: decisionModel,
     // The catalog travels as a plain string part, the shape the Decisions API
     // documents for inline state.
-    state: [buildCatalogState(selection.areas, variant), { type: 'image_url', image_url: { url: dataUrl } }],
-    questions: buildDecisionQuestions(selection.areas, variant),
+    state: [catalogState, { type: 'image_url', image_url: { url: dataUrl } }],
+    questions: buildDecisionQuestions(selection.areas, variant, inventory.length > 0),
     timeoutMs,
   };
   const decision =
@@ -512,13 +607,14 @@ export async function runTwoPass(
       areas: areaEntries,
     },
     model: `${decisionModel}+${describeModelUsed}`,
+    inventory,
     tokens: {
-      input: decision.usage.input + describeUsage.input,
-      output: decision.usage.output + describeUsage.output,
-      total: decision.usage.total + describeUsage.total,
+      input: decision.usage.input + describeUsage.input + inventoryUsage.input,
+      output: decision.usage.output + describeUsage.output + inventoryUsage.output,
+      total: decision.usage.total + describeUsage.total + inventoryUsage.total,
     },
     processingTimeMs: Date.now() - startedAt,
-    costUsd: (decision.usage.costUsd ?? 0) + (describeUsage.costUsd ?? 0),
+    costUsd: (decision.usage.costUsd ?? 0) + (describeUsage.costUsd ?? 0) + inventoryUsage.costUsd,
     decisionModel,
     describeModel: describeModelUsed,
   };

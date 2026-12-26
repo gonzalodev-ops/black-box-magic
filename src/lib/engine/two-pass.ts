@@ -235,7 +235,7 @@ export function buildCatalogState(
 
 /** One `choice` question per criterion, keyed by criterion id. */
 export const INVENTORY_RULE =
-  'El INVENTARIO lista lo que esta foto muestra, y esta foto es la toma del recorrido: su zona está en cuadro. No respondas no_se_ve porque la zona esté fuera de cuadro. Si un hecho del inventario muestra lo que el criterio pide, cumple. Si muestra lo contrario, no_cumple. Responde no_se_ve solo cuando el objeto concreto del criterio no aparece ni en el inventario ni en la foto.';
+  'El INVENTARIO lista lo que esta foto muestra, y esta foto es la toma del recorrido: su zona está en cuadro, así que no respondas no_se_ve porque la zona esté fuera de cuadro. Decide así: si un hecho del inventario muestra el objeto o la zona del criterio y ningún hecho muestra el defecto que el criterio describe, cumple; si un hecho muestra el defecto, no_cumple; responde no_se_ve solo cuando el objeto del criterio no aparece ni en el inventario ni en la foto.';
 
 export function buildDecisionQuestions(
   areas: EvaluationArea[],

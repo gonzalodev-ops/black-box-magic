@@ -21,6 +21,7 @@ import { analyzeVisit, type VisitPhoto } from '@/lib/engine/visit-aggregation';
 import { normalizeImage } from '@/lib/engine/normalize-image';
 import { MAX_VISIT_PHOTOS, visitCapabilities } from '@/lib/engine/visit-capabilities';
 import { checkRateLimit } from '@/lib/rate-limit';
+import { isVisitCacheEnabled, visitCache, visitCacheKey } from '@/lib/engine/visit-cache';
 import { MULTILLANTAS_MVP_CONFIG, MVP_CLIENT_ID, MVP_PHOTO_TYPES } from '@/lib/engine/mvp/multillantas-mvp-config';
 
 export const maxDuration = 120;
@@ -75,6 +76,28 @@ export async function POST(request: NextRequest) {
   }
 
   const pedidas = (body.photos as unknown[]).length;
+
+  // Caché por visita: las mismas fotos devuelven el mismo resultado, sin volver
+  // a llamar al modelo (que no es determinista). Apagada por defecto; se
+  // enciende con BBM_VISIT_CACHE=on. No guarda imágenes: la llave es un hash.
+  const cacheKey = isVisitCacheEnabled()
+    ? visitCacheKey({
+        images: (body.photos as RawPhoto[]).map((raw) =>
+          typeof raw?.image === 'string' ? raw.image.replace(/^data:[^;]+;base64,/, '') : '',
+        ),
+        photoTypes: (body.photos as RawPhoto[]).map((raw) => normalizePhotoType(raw?.photo_type)),
+        configVersion: MULTILLANTAS_MVP_CONFIG.version,
+        decisionModel: process.env.BBM_DECISION_MODEL || undefined,
+        describeModel: process.env.BBM_DESCRIBE_MODEL || undefined,
+      })
+    : null;
+  if (cacheKey) {
+    const cached = await visitCache.get(cacheKey);
+    if (cached) {
+      return NextResponse.json({ ...(cached.payload as Record<string, unknown>), cached: true });
+    }
+  }
+
   const limit = checkRateLimit(ip, pedidas);
   if (!limit.allowed) {
     const agotado = limit.blockedBy !== 'ip';
@@ -141,7 +164,7 @@ export async function POST(request: NextRequest) {
       decisionModel: process.env.BBM_DECISION_MODEL || undefined,
       describeModel: process.env.BBM_DESCRIBE_MODEL || undefined,
     });
-    return NextResponse.json({
+    const payload = {
       ok: true,
       photos: visit.photos.length,
       result: visit.result,
@@ -157,7 +180,11 @@ export async function POST(request: NextRequest) {
         config: MVP_CLIENT_ID,
         config_version: MULTILLANTAS_MVP_CONFIG.version,
       },
-    });
+    };
+    if (cacheKey) {
+      await visitCache.set(cacheKey, { payload, createdAt: Date.now() });
+    }
+    return NextResponse.json(payload);
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Error desconocido';
     console.error('MVP analyze-visit failed:', message);

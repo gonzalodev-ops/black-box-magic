@@ -791,7 +791,13 @@ export default function MvpPage() {
           align-items: center;
           justify-content: space-between;
           gap: 0.5rem;
-          padding-top: 0.5rem;
+          padding: 0.5rem 0 0.35rem;
+          /* La barra de arriba es fija: el puntaje se pega debajo de ella en vez
+             de pasar por detrás, así el número nunca queda tapado. */
+          position: sticky;
+          top: 3rem;
+          z-index: 4;
+          background: #fff;
         }
         .mvp__score {
           display: flex;

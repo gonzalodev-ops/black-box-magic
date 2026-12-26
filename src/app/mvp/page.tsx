@@ -563,7 +563,7 @@ export default function MvpPage() {
 
           <p className="mvp__meta">
             {response?.meta.model} · {((response?.meta.processing_time_ms ?? 0) / 1000).toFixed(1)} s
-            · cobertura {Math.round(result.coverage)}%
+            · cobertura {Math.round(result.rubricCoverage ?? result.coverage)}%
           </p>
           <p className="mvp__disclaimer">
             Resultado generado por un modelo de visión. Es una prueba: no sustituye la revisión de
@@ -649,6 +649,7 @@ export default function MvpPage() {
           display: flex;
           flex-direction: column;
           gap: 0.9rem;
+          scroll-margin-top: 4.5rem;
         }
         .mvp__big {
           width: 100%;
@@ -790,6 +791,7 @@ export default function MvpPage() {
           align-items: center;
           justify-content: space-between;
           gap: 0.5rem;
+          padding-top: 0.5rem;
         }
         .mvp__score {
           display: flex;
@@ -799,7 +801,7 @@ export default function MvpPage() {
         .mvp__score-value {
           font-size: 3rem;
           font-weight: 800;
-          line-height: 1;
+          line-height: 1.1;
           color: var(--azul);
         }
         .mvp__score-max {

@@ -281,8 +281,32 @@ export interface GlobalScore {
   passed: boolean;
   outcome: ResultStatus;
   coverage: number;
+  /** Cobertura de la rúbrica: % del peso de los criterios que se pudieron juzgar. */
+  rubricCoverage: number;
   retakeRequired: boolean;
   retakeReasons: string[];
+}
+
+/**
+ * Cobertura honesta: qué parte de la rúbrica quedó juzgada. Se cuenta sobre los
+ * criterios que el motor evaluó, con su peso, no sobre el promedio de las áreas.
+ */
+export function computeRubricCoverage(areaResults: AreaResult[], config: ClientConfig): number {
+  const weightsByArea = new Map(
+    config.evaluationAreas.map((area) => [area.id, new Map(area.criteria.map((c) => [c.id, c.weight]))]),
+  );
+  let totalWeight = 0;
+  let observableWeight = 0;
+  for (const area of areaResults) {
+    const weights = weightsByArea.get(area.areaId);
+    for (const criterion of area.criteria) {
+      const weight = weights?.get(criterion.criterionId) ?? 1;
+      totalWeight += weight;
+      if (criterion.scored) observableWeight += weight;
+    }
+  }
+  if (totalWeight <= 0) return 0;
+  return Math.round((observableWeight / totalWeight) * 10000) / 100;
 }
 
 function buildRetakeReasons(areaResults: AreaResult[], minCoverage: number): string[] {
@@ -339,6 +363,13 @@ export function calculateGlobalScore(
       ? areaResults.reduce((sum, a) => sum + a.coverage * (a.weight / totalAreaWeight), 0)
       : 0;
 
+  // Cobertura de la rúbrica: peso de los criterios que se pudieron juzgar sobre
+  // el peso de todos los criterios evaluados. Es el número que se muestra en la
+  // página. `coverage` promedia la cobertura de cada área y por eso infla el
+  // resultado cuando las áreas chicas se ven completas: una visita que resolvió
+  // 20 de 64 criterios decía 37 % de cobertura.
+  const rubricCoverage = computeRubricCoverage(areaResults, config);
+
   let globalScore: number | null;
   let outcome: ResultStatus;
 
@@ -391,6 +422,7 @@ export function calculateGlobalScore(
     passed: outcome === 'passed',
     outcome,
     coverage: Math.round(coverage * 100) / 100,
+    rubricCoverage,
     retakeRequired,
     retakeReasons: retakeRequired ? buildRetakeReasons(areaResults, minCoverage) : [],
   };

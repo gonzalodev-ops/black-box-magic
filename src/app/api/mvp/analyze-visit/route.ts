@@ -22,6 +22,7 @@ import { normalizeImage } from '@/lib/engine/normalize-image';
 import { MAX_VISIT_PHOTOS, visitCapabilities } from '@/lib/engine/visit-capabilities';
 import { checkRateLimit } from '@/lib/rate-limit';
 import { isVisitCacheEnabled, visitCache, visitCacheKey } from '@/lib/engine/visit-cache';
+import { resolveDecisionVotes } from '@/lib/engine/two-pass';
 import { MULTILLANTAS_MVP_CONFIG, MVP_CLIENT_ID, MVP_PHOTO_TYPES } from '@/lib/engine/mvp/multillantas-mvp-config';
 
 export const maxDuration = 120;
@@ -179,6 +180,7 @@ export async function POST(request: NextRequest) {
         processing_time_ms: visit.processingTimeMs,
         config: MVP_CLIENT_ID,
         config_version: MULTILLANTAS_MVP_CONFIG.version,
+        decision_votes: resolveDecisionVotes(),
       },
     };
     if (cacheKey) {

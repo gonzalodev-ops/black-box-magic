@@ -17,7 +17,13 @@
  * contract does not change.
  */
 
-import { callChat, callDecisions, type ChatContentPart, type DecisionQuestion } from '@/lib/engine/openrouter';
+import {
+  callChat,
+  callDecisions,
+  type ChatContentPart,
+  type DecisionQuestion,
+  type DecisionsResult,
+} from '@/lib/engine/openrouter';
 import { selectAreasForPhotoType } from '@/lib/engine/photo-type';
 import type {
   ClientConfig,
@@ -45,6 +51,70 @@ export function resolveDecisionVariant(model: string): DecisionPromptVariant {
 }
 export const DEFAULT_DESCRIBE_MODEL = 'openai/gpt-6-luna';
 
+/** Tope de votos: cada voto es una llamada completa al modelo de decisión. */
+export const MAX_DECISION_VOTES = 5;
+
+/** Cuántos votos pide el motor. `BBM_DECISION_VOTES`, entre 1 y 5; default 1. */
+export function resolveDecisionVotes(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = Number((env.BBM_DECISION_VOTES ?? '').trim());
+  if (!Number.isFinite(raw) || raw < 2) return 1;
+  return Math.min(MAX_DECISION_VOTES, Math.floor(raw));
+}
+
+/**
+ * Mayoría por criterio sobre varias corridas del paso de decisión.
+ *
+ * Un empate se resuelve como `no_se_ve`: es el lado prudente, porque un
+ * `no_cumple` sin mayoría es una acusación que el propio motor no sostiene. El
+ * uso y el costo se suman, que es lo que realmente se pagó.
+ */
+export function voteOnDecisions(results: DecisionsResult[]): DecisionsResult {
+  if (results.length === 0) throw new Error('voteOnDecisions necesita al menos una corrida');
+  if (results.length === 1) return results[0];
+
+  const first = results[0];
+  const byQuestion = new Map<string, string | null>();
+  for (const answer of first.answers) {
+    const counts = new Map<string, number>();
+    for (const result of results) {
+      const vote = result.answers.find((a) => a.questionId === answer.questionId)?.choice ?? null;
+      const key = vote ?? 'no_se_ve';
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    let winner: string | null = null;
+    let winnerCount = 0;
+    let tied = false;
+    for (const [choice, count] of counts) {
+      if (count > winnerCount) {
+        winner = choice;
+        winnerCount = count;
+        tied = false;
+      } else if (count === winnerCount) {
+        tied = true;
+      }
+    }
+    byQuestion.set(answer.questionId, tied ? 'no_se_ve' : winner);
+  }
+
+  return {
+    answers: first.answers.map((answer) => ({
+      ...answer,
+      choice: byQuestion.get(answer.questionId) ?? 'no_se_ve',
+    })),
+    model: first.model,
+    processingTimeMs: results.reduce((sum, r) => sum + r.processingTimeMs, 0),
+    usage: results.reduce(
+      (sum, r) => ({
+        input: sum.input + r.usage.input,
+        output: sum.output + r.usage.output,
+        total: sum.total + r.usage.total,
+        costUsd: (sum.costUsd ?? 0) + (r.usage.costUsd ?? 0),
+      }),
+      { input: 0, output: 0, total: 0, costUsd: 0 as number | undefined },
+    ),
+  };
+}
+
 /** Verdict wording sent to the decision model, per question. */
 const VERDICT_CRITERIA: Record<string, string> = {
   cumple: 'La foto muestra evidencia clara de que el criterio SÍ se cumple.',
@@ -62,6 +132,13 @@ export interface TwoPassOptions {
   /** `none` turns reasoning off for the description pass. Default `none`. */
   reasoningEffort?: 'none' | 'low' | 'medium' | 'high';
   timeoutMs?: number;
+  /**
+   * Cuántas veces se le pregunta lo mismo al modelo de decisión. Con más de 1
+   * se queda la mayoría por criterio y un empate se resuelve como `no_se_ve`.
+   * El modelo de decisión no acepta temperatura ni semilla, así que votar es la
+   * forma de estabilizar el veredicto. Default: `BBM_DECISION_VOTES` o 1.
+   */
+  decisionVotes?: number;
 }
 
 export interface TwoPassResult {
@@ -309,8 +386,10 @@ export async function runTwoPass(
   const selection = selectAreasForPhotoType(config.evaluationAreas, options.photoType);
   const dataUrl = `data:${mimeType};base64,${imageBase64}`;
 
-  // 1. Decision pass — verdicts only.
-  const decision = await callDecisions({
+  // 1. Decision pass — verdicts only. Con autovoto se pregunta varias veces y
+  // se queda la mayoría por criterio.
+  const votes = Math.min(MAX_DECISION_VOTES, Math.max(1, options.decisionVotes ?? resolveDecisionVotes()));
+  const decisionRequest = {
     apiKey: options.apiKey,
     model: decisionModel,
     // The catalog travels as a plain string part, the shape the Decisions API
@@ -318,7 +397,11 @@ export async function runTwoPass(
     state: [buildCatalogState(selection.areas, variant), { type: 'image_url', image_url: { url: dataUrl } }],
     questions: buildDecisionQuestions(selection.areas, variant),
     timeoutMs,
-  });
+  };
+  const decision =
+    votes === 1
+      ? await callDecisions(decisionRequest)
+      : voteOnDecisions(await Promise.all(Array.from({ length: votes }, () => callDecisions(decisionRequest))));
 
   const byCriterion = new Map(decision.answers.map((answer) => [answer.questionId, answer]));
 

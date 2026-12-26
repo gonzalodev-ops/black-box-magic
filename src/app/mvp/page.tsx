@@ -15,7 +15,7 @@
  * foto, que es el de hoy.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { EngineV3Result, CriterionStatus } from '@/types/engine';
 import { MVP_PHOTO_TYPES } from '@/lib/engine/mvp/multillantas-mvp-config';
 
@@ -237,8 +237,8 @@ export default function MvpPage() {
   const [shots, setShots] = useState<Shot[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [response, setResponse] = useState<VisitResponse | null>(null);
-  const [elapsed, setElapsed] = useState(0);
+  const [verdicts, setVerdicts] = useState<Record<string, CriterionRow>>({});
+  const [evalState, setEvalState] = useState<Record<string, TomaState>>({});
 
   // El recorrido viene del servidor: son las mismas tomas del protocolo, en orden.
   useEffect(() => {
@@ -265,11 +265,12 @@ export default function MvpPage() {
     };
   }, []);
 
+  // Al llegar al repaso, el resultado se arma en cuanto termina la última toma evaluada.
   useEffect(() => {
     if (step !== 'analyzing') return;
-    const timer = setInterval(() => setElapsed((seconds) => seconds + 1), 1000);
-    return () => clearInterval(timer);
-  }, [step]);
+    const pending = Object.values(evalState).some((state) => state === 'running');
+    if (!pending) setStep('result');
+  }, [evalState, step]);
 
   const goNext = useCallback(
     (next: number) => {
@@ -282,6 +283,35 @@ export default function MvpPage() {
     },
     [tomas.length],
   );
+
+  /**
+   * Evalúa una sola toma en cuanto llega su foto. Así el recorrido no depende
+   * de una petición larga al final: si se corta la conexión, lo ya evaluado
+   * queda y se puede seguir con la toma siguiente.
+   */
+  const evaluateShot = useCallback(async (toma: Toma, shot: Shot) => {
+    setEvalState((current) => ({ ...current, [toma.id]: 'running' }));
+    const result = await sendVisit(
+      [
+        {
+          file: shot.file,
+          base64: shot.base64,
+          mimeType: shot.mimeType,
+          previewUrl: shot.previewUrl,
+          toma: shot.toma,
+        },
+      ],
+      'general',
+    );
+    if ('error' in result) {
+      setEvalState((current) => ({ ...current, [toma.id]: 'error' }));
+      setError(result.error);
+      return;
+    }
+    const rows = rowsFromResponse(result.payload as VisitResponse, shot.previewUrl);
+    setVerdicts((current) => mergeVerdicts(current, rows));
+    setEvalState((current) => ({ ...current, [toma.id]: 'done' }));
+  }, []);
 
   const onPick = useCallback(
     async (files: FileList | null) => {
@@ -301,6 +331,13 @@ export default function MvpPage() {
           tomaLabel: toma.label,
         };
         setShots((current) => [...current.filter((item) => item.toma !== toma.id), shot]);
+        setVerdicts((current) =>
+          // Si se repite una toma, sus veredictos viejos se van antes de juzgar la nueva foto.
+          Object.fromEntries(
+            Object.entries(current).filter(([, row]) => row.tomaId !== toma.id),
+          ),
+        );
+        void evaluateShot(toma, shot);
         goNext(index + 1);
       } catch {
         setError('No se pudo preparar esa foto. Intenta con otra.');
@@ -310,100 +347,49 @@ export default function MvpPage() {
         if (galleryRef.current) galleryRef.current.value = '';
       }
     },
-    [goNext, index, tomas],
+    [evaluateShot, goNext, index, tomas],
   );
 
-  // Las fotos se mandan en el orden del recorrido, no en el orden en que se tomaron.
-  const orderedShots = useMemo(
-    () =>
-      tomas
-        .map((toma) => shots.find((shot) => shot.toma === toma.id))
-        .filter((shot): shot is Shot => Boolean(shot)),
-    [shots, tomas],
-  );
-
-  const evaluate = useCallback(async () => {
-    if (orderedShots.length === 0) {
+  const startResult = useCallback(() => {
+    if (shots.length === 0) {
       setError('Toma al menos una foto para evaluar.');
       return;
     }
-    setStep('analyzing');
-    setElapsed(0);
     setError(null);
-    // Si las fotos juntas pasan del presupuesto del cuerpo, se recomprimen antes de mandarlas.
-    const prepared = await fitBudget(
-      orderedShots.map((shot) => ({
-        file: shot.file,
-        base64: shot.base64,
-        mimeType: shot.mimeType,
-        previewUrl: shot.previewUrl,
-        toma: shot.toma,
-      })),
-    );
-    const result = await sendVisit(prepared, 'general');
-    if ('error' in result) {
-      setError(result.error);
-      setStep('review');
-      return;
-    }
-    setResponse(result.payload as VisitResponse);
-    setStep('result');
-  }, [orderedShots]);
+    setStep('analyzing');
+  }, [shots.length]);
 
   const restart = useCallback(() => {
     setShots((current) => {
       current.forEach((shot) => URL.revokeObjectURL(shot.previewUrl));
       return [];
     });
-    setResponse(null);
+    setVerdicts({});
+    setEvalState({});
     setError(null);
     setIndex(0);
     setStep('intro');
   }, []);
 
-  const result = response?.result;
-  const areas = result?.areas ?? [];
-
-  const photoFor = (criterionId: string): string | undefined => {
-    const verdict = response?.photo_detail?.verdicts.find((item) => item.criterionId === criterionId);
-    if (!verdict || verdict.photoIndex == null) return undefined;
-    return orderedShots[verdict.photoIndex - 1]?.previewUrl;
-  };
-
-  const findings = areas
-    .flatMap((area) =>
-      area.criteria
-        .filter((criterion) => criterion.status === 'fail')
-        .map((criterion) => ({
-          criterionId: criterion.criterionId,
-          criterionName: criterion.criterionName,
-          reason: criterion.failureReason || '',
-          areaWeight: area.weight,
-        })),
-    )
-    .sort((a, b) => b.areaWeight - a.areaWeight)
-    .filter((finding) => Boolean(photoFor(finding.criterionId)));
-
-  const good = areas
-    .flatMap((area) =>
-      area.criteria
-        .filter((criterion) => criterion.status === 'pass')
-        .map((criterion) => ({
-          criterionId: criterion.criterionId,
-          criterionName: criterion.criterionName,
-          areaWeight: area.weight,
-        })),
-    )
+  const rows = Object.values(verdicts);
+  const findings = rows
+    .filter((row) => row.status === 'fail' && row.photoUrl)
     .sort((a, b) => b.areaWeight - a.areaWeight);
+  const good = rows
+    .filter((row) => row.status === 'pass')
+    .sort((a, b) => b.areaWeight - a.areaWeight);
+  const unseenNames = new Set(rows.filter((row) => row.status === 'not_visible').map((row) => row.name));
 
   const missedTomas = tomas.filter((toma) => !shots.some((shot) => shot.toma === toma.id));
-  const unseen = areas.flatMap((area) =>
-    area.criteria
-      .filter((criterion) => criterion.status === 'not_visible')
-      .map((criterion) => ({ criterionId: criterion.criterionId, criterionName: criterion.criterionName })),
-  );
+  const unseenByToma = tomas
+    .filter((toma) => shots.some((shot) => shot.toma === toma.id))
+    .map((toma) => ({ id: toma.id, label: toma.label, criteria: toma.criteria.filter((name) => unseenNames.has(name)) }))
+    .filter((toma) => toma.criteria.length > 0);
 
+  const evaluated = Object.values(evalState).filter((state) => state === 'done').length;
+  const running = Object.values(evalState).some((state) => state === 'running');
   const progress = tomas.length > 0 ? Math.round((shots.length / tomas.length) * 100) : 0;
+  const currentState = tomas[index] ? evalState[tomas[index].id] : undefined;
 
   return (
     <main className="mvp">
@@ -476,10 +462,13 @@ export default function MvpPage() {
             No la puedo tomar
           </button>
 
-          {shots.length > 0 && (
-            <p className="mvp__detail mvp__detail--muted">Llevas {shots.length} fotos.</p>
+          {evaluated > 0 && (
+            <p className="mvp__status">
+              {evaluated} de {shots.length} tomas evaluadas
+              {running ? ' · evaluando…' : ''}
+            </p>
           )}
-          {error && <p className="mvp__error">{error}</p>}
+          {currentState === 'error' && error && <p className="mvp__error">{error}</p>}
         </section>
       )}
 
@@ -491,11 +480,11 @@ export default function MvpPage() {
           <h1 className="mvp__title">
             Llevas {shots.length} de {tomas.length} fotos
           </h1>
-          <button
-            className="btn btn--primary mvp__big"
-            onClick={() => void evaluate()}
-            disabled={shots.length === 0}
-          >
+          <p className="mvp__status">
+            {evaluated} de {shots.length} tomas evaluadas
+            {running ? ' · terminando de evaluar…' : ''}
+          </p>
+          <button className="btn btn--primary mvp__big" onClick={startResult} disabled={shots.length === 0}>
             Evaluar
           </button>
           <ul className="mvp__list">
@@ -524,17 +513,17 @@ export default function MvpPage() {
 
       {step === 'analyzing' && (
         <section className="mvp__step">
-          <h1 className="mvp__title">Revisando {shots.length} fotos</h1>
+          <h1 className="mvp__title">Terminando de evaluar</h1>
           <div className="mvp__bar mvp__bar--busy">
             <span />
           </div>
           <p className="mvp__detail">
-            {elapsed} s. No cierres esta página hasta que salga el resultado.
+            {evaluated} de {shots.length} tomas evaluadas. No cierres esta página hasta que salga el resultado.
           </p>
         </section>
       )}
 
-      {step === 'result' && result && (
+      {step === 'result' && (
         <section className="mvp__result">
           <h1 className="mvp__title">Resultado de la visita</h1>
 
@@ -545,9 +534,9 @@ export default function MvpPage() {
             <ul className="mvp__findings">
               {findings.map((finding) => (
                 <li key={finding.criterionId}>
-                  <img src={photoFor(finding.criterionId)} alt="" />
+                  <img src={finding.photoUrl} alt="" />
                   <div>
-                    <strong>{finding.criterionName}</strong>
+                    <strong>{finding.name}</strong>
                     <p>{finding.reason || 'No se vio cumplido en la foto.'}</p>
                   </div>
                 </li>
@@ -561,13 +550,13 @@ export default function MvpPage() {
           ) : (
             <ul className="mvp__good">
               {good.map((item) => (
-                <li key={item.criterionId}>{item.criterionName}</li>
+                <li key={item.criterionId}>{item.name}</li>
               ))}
             </ul>
           )}
 
           <h2 className="mvp__section">Falta fotografiar</h2>
-          {missedTomas.length === 0 && unseen.length === 0 ? (
+          {missedTomas.length === 0 && unseenByToma.length === 0 ? (
             <p className="mvp__none">No faltó ninguna toma.</p>
           ) : (
             <>
@@ -576,15 +565,20 @@ export default function MvpPage() {
                   {missedTomas.map((toma) => (
                     <li key={toma.id}>
                       <strong>{toma.label}</strong>
-                      <span>{toma.criteria.join(' · ')}</span>
+                      <span>Sin foto: {toma.criteria.join(' · ')}</span>
                     </li>
                   ))}
                 </ul>
               )}
-              {unseen.length > 0 && (
-                <p className="mvp__detail">
-                  En las fotos que llegaron no se alcanzó a ver: {unseen.map((item) => item.criterionName).join(' · ')}.
-                </p>
+              {unseenByToma.length > 0 && (
+                <ul className="mvp__missing">
+                  {unseenByToma.map((toma) => (
+                    <li key={toma.id}>
+                      <strong>{toma.label}</strong>
+                      <span>No se alcanzó a ver: {toma.criteria.join(' · ')}</span>
+                    </li>
+                  ))}
+                </ul>
               )}
             </>
           )}
@@ -610,11 +604,12 @@ export default function MvpPage() {
           font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
         }
         .mvp__top {
-          background: var(--azul);
+          background: #fff;
           padding: 0.75rem 1rem;
+          border-bottom: 1px solid var(--linea);
         }
         .mvp__logo {
-          height: 34px;
+          height: 44px;
           display: block;
         }
         .mvp__intro,
@@ -655,9 +650,10 @@ export default function MvpPage() {
           line-height: 1.45;
           color: var(--gris);
         }
-        .mvp__detail--muted {
-          margin: 1rem 0 0;
+        .mvp__status {
+          margin: 0.9rem 0 0;
           font-size: 0.85rem;
+          color: #1a7f37;
         }
         .mvp__bar {
           height: 6px;
@@ -814,6 +810,54 @@ export default function MvpPage() {
       `}</style>
     </main>
   );
+}
+
+/** Un renglón de veredicto, ya con la foto que lo sostiene. */
+interface CriterionRow {
+  criterionId: string;
+  name: string;
+  status: CriterionStatus;
+  reason: string;
+  areaWeight: number;
+  tomaId: string;
+  photoUrl: string;
+}
+
+type TomaState = 'running' | 'done' | 'error';
+
+/** Peso de cada veredicto al juntar tomas: una falla manda sobre todo lo demás. */
+const STATUS_RANK: Record<CriterionStatus, number> = { fail: 3, pass: 2, not_visible: 1 };
+
+function rowsFromResponse(payload: VisitResponse, photoUrl: string): CriterionRow[] {
+  const rows: CriterionRow[] = [];
+  for (const area of payload.result.areas) {
+    for (const criterion of area.criteria) {
+      rows.push({
+        criterionId: criterion.criterionId,
+        name: criterion.criterionName,
+        status: criterion.status,
+        reason: criterion.failureReason || '',
+        areaWeight: area.weight,
+        tomaId: payload.photo_detail?.photos?.[0]?.toma ?? '',
+        photoUrl,
+      });
+    }
+  }
+  return rows;
+}
+
+function mergeVerdicts(
+  current: Record<string, CriterionRow>,
+  incoming: CriterionRow[],
+): Record<string, CriterionRow> {
+  const next = { ...current };
+  for (const row of incoming) {
+    const previous = next[row.criterionId];
+    if (!previous || STATUS_RANK[row.status] > STATUS_RANK[previous.status]) {
+      next[row.criterionId] = row;
+    }
+  }
+  return next;
 }
 
 interface Toma {

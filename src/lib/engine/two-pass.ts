@@ -106,6 +106,7 @@ export function buildCatalogState(
           '6. Juzga cada criterio por separado y con la evidencia de su objeto, no por el ambiente general.',
           '7. Antes de responder `no_cumple`, confirma que el objeto del criterio está en cuadro. Si no lo ves, la respuesta es `no_se_ve`. Una falla sin objeto visible es una invención y es el peor error posible en este trabajo.',
           '8. Si el criterio habla de una torre, un mueble, una pared o una bahía concreta, juzga solo la que está en cuadro; no supongas cómo están las demás.',
+          '9. Si dudas entre `no_cumple` y `no_se_ve`, responde `no_se_ve`. Un `no_cumple` exige que puedas describir el defecto con lo que se ve en la foto, no con lo que supones ni con lo que falta ver.',
           '',
           'No confundas objetos parecidos:',
           '- La etiqueta de medida de la llanta (205/55 R16) no es un precio. Un precio es un importe en pesos.',
@@ -125,6 +126,8 @@ export function buildCatalogState(
           'Regla que manda sobre las demás: una foto de un punto de venta solo cubre una parte del local. Si el criterio habla de algo que esta foto no muestra —otra zona, otro mueble, otra pared, el personal, un documento—, el veredicto es `no_se_ve`, aunque en la foto se vea desorden o suciedad en otra parte.',
           '',
           'No adivines y no castigues por lo que no se ve: `no_cumple` solo cuando el defecto está a la vista.',
+          '',
+          'Si dudas entre `no_cumple` y `no_se_ve`, responde `no_se_ve`.',
           '',
           '## CATÁLOGO',
         ];
@@ -195,7 +198,8 @@ export function buildDescriptionPrompt(
     'Reglas:',
     '- Describe solo lo que se ve en la foto. No inventes objetos, olores, medidas ni causas que la foto no muestre.',
     '- No repitas el nombre del criterio ni empieces con "El criterio". Ve directo a lo que se ve.',
-    '- Si la foto no alcanza para explicar la falla, escribe qué falta ver.',
+    '- Si al mirar la foto NO puedes afirmar que la falla existe (no se distingue, está fuera de cuadro, tapada, oscura o sin resolución suficiente), no inventes el defecto: escribe la línea empezando con "NO_VISIBLE:" y di qué falta ver. El motor usa ese prefijo para no marcar la falla.',
+    '- Usa "NO_VISIBLE:" solo cuando la foto no alcanza. Si el defecto sí se ve, descríbelo sin el prefijo.',
     '- Nada de recomendaciones ni de pasos a seguir.',
     '',
     `Cliente: ${config.clientName}.`,
@@ -217,6 +221,45 @@ export function buildDescriptionPrompt(
   );
 
   return lines.join('\n');
+}
+
+/**
+ * Prefijo con el que el paso de descripción avisa que la foto no permite
+ * afirmar la falla. Cuando aparece, el veredicto se corrige a `no_se_ve`: no se
+ * castiga a la sucursal por lo que la foto no alcanza a mostrar.
+ */
+export const NO_VISIBLE_MARKER = 'NO_VISIBLE:';
+
+/**
+ * Frases con las que una descripción dice que la foto no alcanza. Es la red de
+ * respaldo para cuando el modelo no usa el prefijo: solo cubre frases sobre la
+ * capacidad de la foto, no la ausencia legítima de algo que debería estar ahí
+ * (un extintor que falta en su pared sigue siendo una falla).
+ */
+const NO_VISIBLE_PATTERNS: RegExp[] = [
+  /no (?:se )?(?:permite|alcanza|logra) (?:ver|distinguir|determinar|verificar|juzgar|confirmar)/,
+  /no es posible (?:ver|distinguir|determinar|verificar|confirmar)/,
+  /no se puede (?:ver|distinguir|determinar|verificar|juzgar|confirmar|saber)/,
+  /no se distinguen? (?:si|con claridad|claramente|bien|una|el|la|los|las|qu\u00e9)/,
+  /no se aprecia (?:si|con claridad|claramente|bien|incumplimiento|ninguna falla|ninguna irregularidad|problema)/,
+  /no se observa (?:incumplimiento|ninguna falla|ninguna irregularidad|ning\u00fan problema)/,
+  /la foto no (?:muestra|permite|alcanza|da)/,
+  /no se alcanza a (?:ver|distinguir|determinar|leer|confirmar)/,
+  /no alcanza (?:a verse|para (?:ver|juzgar|determinar|verificar))/,
+];
+
+/** `true` cuando la descripción dice que la foto no permite afirmar la falla. */
+export function descriptionSaysNoVisible(line: string | undefined | null): boolean {
+  if (!line) return false;
+  const text = line.trim();
+  if (text.toUpperCase().startsWith(NO_VISIBLE_MARKER)) return true;
+  const normalized = text.toLowerCase();
+  return NO_VISIBLE_PATTERNS.some((pattern) => pattern.test(normalized));
+}
+
+/** Quita el prefijo del texto que se muestra en la página. */
+export function stripNoVisibleMarker(line: string): string {
+  return line.replace(new RegExp(`^\\s*${NO_VISIBLE_MARKER}\\s*`, 'i'), '').trim();
 }
 
 export function parseDescriptions(text: string): Record<string, string> {
@@ -325,7 +368,7 @@ export async function runTwoPass(
           {
             role: 'system',
             content:
-              'Escribes descripciones cortas de hallazgos en fotos de puntos de venta. Nunca describes algo que la foto no muestra.',
+              'Escribes descripciones cortas de hallazgos en fotos de puntos de venta. Nunca describes algo que la foto no muestra. Si la foto no permite afirmar la falla, empieza la línea con "NO_VISIBLE:" y di qué falta ver.',
           },
           { role: 'user', content },
         ],
@@ -347,7 +390,16 @@ export async function runTwoPass(
         for (const criterion of areaEntry.criteria) {
           if (criterion.status !== 'fail') continue;
           const text = descriptions[criterion.criterionId];
-          if (text) criterion.failureReason = text;
+          if (!text) continue;
+          // La descripción manda sobre el veredicto cuando dice que la foto no
+          // alcanza: una falla que el propio motor no puede sostener es una
+          // invención contra la sucursal.
+          if (descriptionSaysNoVisible(text)) {
+            criterion.status = 'not_visible';
+            criterion.rawValue = null;
+            continue;
+          }
+          criterion.failureReason = stripNoVisibleMarker(text);
         }
       }
     } catch (error) {

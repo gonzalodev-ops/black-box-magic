@@ -35,9 +35,14 @@ function decisionsResponse(choiceFor: (criterionId: string) => string) {
 
 describe('two-pass catalog and questions', () => {
   it('puts every criterion in the shared catalog exactly once', () => {
-    const catalog = buildCatalogState(AREAS);
+    // El catálogo lleva una línea por criterio; el nombre puede repetirse
+    // dentro de la descripción cuando el pie de foto del recorrido se llama
+    // igual, así que se cuenta solo el encabezado de la línea.
+    const lines = buildCatalogState(AREAS).split('\n');
     for (const { criterion } of ALL_CRITERIA) {
-      const occurrences = catalog.split(criterion.name).length - 1;
+      const critical = criterion.critical ? ' [CRÍTICO]' : '';
+      const header = ` ${criterion.name}${critical}: `;
+      const occurrences = lines.filter((line) => line.includes(header)).length;
       expect(occurrences, criterion.name).toBe(1);
     }
   });

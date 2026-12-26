@@ -17,7 +17,14 @@
  * contract does not change.
  */
 
-import { callChat, callDecisions, type ChatContentPart, type DecisionQuestion } from '@/lib/engine/openrouter';
+import {
+  callChat,
+  callDecisions,
+  type ChatContentPart,
+  type DecisionQuestion,
+  type DecisionsRequest,
+  type DecisionsResult,
+} from '@/lib/engine/openrouter';
 import { selectAreasForPhotoType } from '@/lib/engine/photo-type';
 import type {
   ClientConfig,
@@ -45,6 +52,76 @@ export function resolveDecisionVariant(model: string): DecisionPromptVariant {
 }
 export const DEFAULT_DESCRIBE_MODEL = 'openai/gpt-6-luna';
 
+/** Tope de votos: cada voto es una llamada completa al modelo de decisión. */
+export const MAX_DECISION_VOTES = 5;
+
+/** Cuántos votos pide el motor. `BBM_DECISION_VOTES`, entre 1 y 5; default 1. */
+export const DEFAULT_DECISION_VOTES = 1;
+
+export function resolveDecisionVotes(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = (env.BBM_DECISION_VOTES ?? '').trim();
+  // Sin variable no se vota: el autovoto no estabilizó el puntaje y lo sesga
+  // hacia arriba (medido el 25-dic), así que queda apagado por defecto.
+  if (raw === '') return DEFAULT_DECISION_VOTES;
+  const votes = Number(raw);
+  if (!Number.isFinite(votes) || votes < 1) return DEFAULT_DECISION_VOTES;
+  return Math.min(MAX_DECISION_VOTES, Math.floor(votes));
+}
+
+/**
+ * Mayoría por criterio sobre varias corridas del paso de decisión.
+ *
+ * Un empate se resuelve como `no_se_ve`: es el lado prudente, porque un
+ * `no_cumple` sin mayoría es una acusación que el propio motor no sostiene. El
+ * uso y el costo se suman, que es lo que realmente se pagó.
+ */
+export function voteOnDecisions(results: DecisionsResult[]): DecisionsResult {
+  if (results.length === 0) throw new Error('voteOnDecisions necesita al menos una corrida');
+  if (results.length === 1) return results[0];
+
+  const first = results[0];
+  const byQuestion = new Map<string, string | null>();
+  for (const answer of first.answers) {
+    const counts = new Map<string, number>();
+    for (const result of results) {
+      const vote = result.answers.find((a) => a.questionId === answer.questionId)?.choice ?? null;
+      const key = vote ?? 'no_se_ve';
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    let winner: string | null = null;
+    let winnerCount = 0;
+    let tied = false;
+    for (const [choice, count] of Array.from(counts)) {
+      if (count > winnerCount) {
+        winner = choice;
+        winnerCount = count;
+        tied = false;
+      } else if (count === winnerCount) {
+        tied = true;
+      }
+    }
+    byQuestion.set(answer.questionId, tied ? 'no_se_ve' : winner);
+  }
+
+  return {
+    answers: first.answers.map((answer) => ({
+      ...answer,
+      choice: byQuestion.get(answer.questionId) ?? 'no_se_ve',
+    })),
+    model: first.model,
+    processingTimeMs: results.reduce((sum, r) => sum + r.processingTimeMs, 0),
+    usage: results.reduce(
+      (sum, r) => ({
+        input: sum.input + r.usage.input,
+        output: sum.output + r.usage.output,
+        total: sum.total + r.usage.total,
+        costUsd: (sum.costUsd ?? 0) + (r.usage.costUsd ?? 0),
+      }),
+      { input: 0, output: 0, total: 0, costUsd: 0 as number | undefined },
+    ),
+  };
+}
+
 /** Verdict wording sent to the decision model, per question. */
 const VERDICT_CRITERIA: Record<string, string> = {
   cumple: 'La foto muestra evidencia clara de que el criterio SÍ se cumple.',
@@ -62,6 +139,13 @@ export interface TwoPassOptions {
   /** `none` turns reasoning off for the description pass. Default `none`. */
   reasoningEffort?: 'none' | 'low' | 'medium' | 'high';
   timeoutMs?: number;
+  /**
+   * Cuántas veces se le pregunta lo mismo al modelo de decisión. Con más de 1
+   * se queda la mayoría por criterio y un empate se resuelve como `no_se_ve`.
+   * El modelo de decisión no acepta temperatura ni semilla, así que votar es la
+   * forma de estabilizar el veredicto. Default: `BBM_DECISION_VOTES` o 1.
+   */
+  decisionVotes?: number;
 }
 
 export interface TwoPassResult {
@@ -73,6 +157,10 @@ export interface TwoPassResult {
   costUsd: number;
   decisionModel: string;
   describeModel: string;
+  /** `true` cuando la foto se juzgó con el motor de una pasada por una falla del de dos. */
+  fallback?: boolean;
+  /** Hechos concretos que el inventario reconoció en la foto. Vacío si el inventario falló. */
+  inventory?: string[];
 }
 
 // ─── Catalog text (shared input) ───
@@ -104,6 +192,7 @@ export function buildCatalogState(
           '6. Juzga cada criterio por separado y con la evidencia de su objeto, no por el ambiente general.',
           '7. Antes de responder `no_cumple`, confirma que el objeto del criterio está en cuadro. Si no lo ves, la respuesta es `no_se_ve`. Una falla sin objeto visible es una invención y es el peor error posible en este trabajo.',
           '8. Si el criterio habla de una torre, un mueble, una pared o una bahía concreta, juzga solo la que está en cuadro; no supongas cómo están las demás.',
+          '9. Si dudas entre `no_cumple` y `no_se_ve`, responde `no_se_ve`. Un `no_cumple` exige que puedas describir el defecto con lo que se ve en la foto, no con lo que supones ni con lo que falta ver.',
           '',
           'No confundas objetos parecidos:',
           '- La etiqueta de medida de la llanta (205/55 R16) no es un precio. Un precio es un importe en pesos.',
@@ -124,6 +213,8 @@ export function buildCatalogState(
           '',
           'No adivines y no castigues por lo que no se ve: `no_cumple` solo cuando el defecto está a la vista.',
           '',
+          'Si dudas entre `no_cumple` y `no_se_ve`, responde `no_se_ve`.',
+          '',
           '## CATÁLOGO',
         ];
 
@@ -143,17 +234,21 @@ export function buildCatalogState(
 }
 
 /** One `choice` question per criterion, keyed by criterion id. */
+export const INVENTORY_RULE =
+  'El INVENTARIO lista lo que esta foto muestra, y esta foto es la toma del recorrido: su zona está en cuadro, así que no respondas no_se_ve porque la zona esté fuera de cuadro. Decide así: si un hecho del inventario muestra el objeto o la zona del criterio y ningún hecho muestra el defecto que el criterio describe, cumple; si un hecho muestra el defecto, no_cumple; responde no_se_ve solo cuando el objeto del criterio no aparece ni en el inventario ni en la foto.';
+
 export function buildDecisionQuestions(
   areas: EvaluationArea[],
   variant: DecisionPromptVariant = 'gemini',
+  hasInventory = false,
 ): DecisionQuestion[] {
   return areas.flatMap((area) =>
     area.criteria.map((criterion) => ({
       id: criterion.id,
       instructions:
         variant === 'jev'
-          ? `¿Se cumple "${criterion.name}" (${area.name})? ${criterion.description} Si no se ve en la foto, no_se_ve.`
-          : `En la foto del punto de venta, ¿se cumple el criterio "${criterion.name}" del área "${area.name}"? ${criterion.description} Si la foto no muestra lo necesario para juzgarlo, responde no_se_ve.`,
+          ? `¿Se cumple "${criterion.name}" (${area.name})? ${criterion.description} Si no se ve en la foto, no_se_ve.${hasInventory ? ` ${INVENTORY_RULE}` : ''}`
+          : `En la foto del punto de venta, ¿se cumple el criterio "${criterion.name}" del área "${area.name}"? ${criterion.description} Si la foto no muestra lo necesario para juzgarlo, responde no_se_ve.${hasInventory ? ` ${INVENTORY_RULE}` : ''}`,
       criteria: VERDICT_CRITERIA,
     })),
   );
@@ -193,7 +288,8 @@ export function buildDescriptionPrompt(
     'Reglas:',
     '- Describe solo lo que se ve en la foto. No inventes objetos, olores, medidas ni causas que la foto no muestre.',
     '- No repitas el nombre del criterio ni empieces con "El criterio". Ve directo a lo que se ve.',
-    '- Si la foto no alcanza para explicar la falla, escribe qué falta ver.',
+    '- Si al mirar la foto NO puedes afirmar que la falla existe (no se distingue, está fuera de cuadro, tapada, oscura o sin resolución suficiente), no inventes el defecto: escribe la línea empezando con "NO_VISIBLE:" y di qué falta ver. El motor usa ese prefijo para no marcar la falla.',
+    '- Usa "NO_VISIBLE:" solo cuando la foto no alcanza. Si el defecto sí se ve, descríbelo sin el prefijo.',
     '- Nada de recomendaciones ni de pasos a seguir.',
     '',
     `Cliente: ${config.clientName}.`,
@@ -215,6 +311,45 @@ export function buildDescriptionPrompt(
   );
 
   return lines.join('\n');
+}
+
+/**
+ * Prefijo con el que el paso de descripción avisa que la foto no permite
+ * afirmar la falla. Cuando aparece, el veredicto se corrige a `no_se_ve`: no se
+ * castiga a la sucursal por lo que la foto no alcanza a mostrar.
+ */
+export const NO_VISIBLE_MARKER = 'NO_VISIBLE:';
+
+/**
+ * Frases con las que una descripción dice que la foto no alcanza. Es la red de
+ * respaldo para cuando el modelo no usa el prefijo: solo cubre frases sobre la
+ * capacidad de la foto, no la ausencia legítima de algo que debería estar ahí
+ * (un extintor que falta en su pared sigue siendo una falla).
+ */
+const NO_VISIBLE_PATTERNS: RegExp[] = [
+  /no (?:se )?(?:permite|alcanza|logra) (?:ver|distinguir|determinar|verificar|juzgar|confirmar)/,
+  /no es posible (?:ver|distinguir|determinar|verificar|confirmar)/,
+  /no se puede (?:ver|distinguir|determinar|verificar|juzgar|confirmar|saber)/,
+  /no se distinguen? (?:si|con claridad|claramente|bien|una|el|la|los|las|qu\u00e9)/,
+  /no se aprecia (?:si|con claridad|claramente|bien|incumplimiento|ninguna falla|ninguna irregularidad|problema)/,
+  /no se observa (?:incumplimiento|ninguna falla|ninguna irregularidad|ning\u00fan problema)/,
+  /la foto no (?:muestra|permite|alcanza|da)/,
+  /no se alcanza a (?:ver|distinguir|determinar|leer|confirmar)/,
+  /no alcanza (?:a verse|para (?:ver|juzgar|determinar|verificar))/,
+];
+
+/** `true` cuando la descripción dice que la foto no permite afirmar la falla. */
+export function descriptionSaysNoVisible(line: string | undefined | null): boolean {
+  if (!line) return false;
+  const text = line.trim();
+  if (text.toUpperCase().startsWith(NO_VISIBLE_MARKER)) return true;
+  const normalized = text.toLowerCase();
+  return NO_VISIBLE_PATTERNS.some((pattern) => pattern.test(normalized));
+}
+
+/** Quita el prefijo del texto que se muestra en la página. */
+export function stripNoVisibleMarker(line: string): string {
+  return line.replace(new RegExp(`^\\s*${NO_VISIBLE_MARKER}\\s*`, 'i'), '').trim();
 }
 
 export function parseDescriptions(text: string): Record<string, string> {
@@ -247,6 +382,63 @@ export function parseDescriptions(text: string): Record<string, string> {
   return out;
 }
 
+// ─── Inventory pass ───
+
+/**
+ * Inventario: antes de calificar, la foto se convierte en una lista de hechos
+ * concretos. Los criterios se califican contra esos hechos, así "no se ve"
+ * significa "no está en lo que la foto muestra" y no "no me atrevo".
+ */
+export function buildInventoryPrompt(
+  criteria: ReadonlyArray<{ name: string; description?: string }> = [],
+): string {
+  const lista = criteria.map((criterion, index) => `${index + 1}. ${criterion.name}`).join('\n');
+  return [
+    'Eres un inspector visual de puntos de venta de llantas.',
+    'Recibes UNA foto. Es una toma del recorrido: la zona que se ve sí está en cuadro.',
+    'Antes de calificar nada, haz un inventario de lo que la foto muestra.',
+    ...(lista
+      ? [
+          '',
+          'Estos son los criterios que se van a calificar con esta foto:',
+          lista,
+          '',
+          'Para cada criterio de esa lista, escribe al menos un hecho de la foto que lo toque. Si el objeto del criterio no aparece en la foto, escribe exactamente "No se ve: <nombre del criterio>".',
+        ]
+      : []),
+    '',
+    'Reglas:',
+    '- Solo hechos concretos y verificables: qué equipo se ve, qué llantas y cómo están acomodadas, qué rótulos y marcas se leen (cita el texto que se lee), qué muebles y mostradores hay, qué papeles u objetos están en el piso o sobre superficies, si hay personas y qué ropa traen, puertas, paredes, pisos, vehículos.',
+    '- Sin calificar: no digas si está bien, mal, ordenado, sucio ni completo.',
+    '- Nada que la foto no muestre. Si no se ve, no se menciona. No supongas lo que hay fuera de cuadro.',
+    '- Cada hecho en una línea corta, en español de Latinoamérica.',
+    '',
+    'Responde SOLO con este JSON, sin markdown:',
+    '{"hechos": ["<hecho>", "<hecho>"]}',
+  ].join('\n');
+}
+
+export function parseInventory(text: string): string[] {
+  const cleaned = text.trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(cleaned);
+  } catch {
+    return [];
+  }
+  const container = parsed as { hechos?: unknown; facts?: unknown };
+  const list = container.hechos ?? container.facts;
+  if (!Array.isArray(list)) return [];
+  const out: string[] = [];
+  for (const item of list) {
+    if (typeof item !== 'string') continue;
+    const line = item.replace(/\s+/g, ' ').trim();
+    if (line.length === 0) continue;
+    out.push(line.length > 200 ? `${line.slice(0, 197)}…` : line);
+  }
+  return out.slice(0, 24);
+}
+
 // ─── Orchestration ───
 
 export async function runTwoPass(
@@ -264,16 +456,77 @@ export async function runTwoPass(
   const selection = selectAreasForPhotoType(config.evaluationAreas, options.photoType);
   const dataUrl = `data:${mimeType};base64,${imageBase64}`;
 
-  // 1. Decision pass — verdicts only.
-  const decision = await callDecisions({
+  // 0. Inventory pass — la foto se convierte en hechos concretos antes de
+  // calificar. Si falla, se sigue como antes (sin inventario).
+  let inventory: string[] = [];
+  let inventoryUsage = { input: 0, output: 0, total: 0, costUsd: 0 };
+  try {
+    const inventoryResult = await callChat({
+      apiKey: options.apiKey,
+      model: describeModel,
+      messages: [
+        {
+          role: 'system',
+          content:
+            'Inventarias lo que una foto muestra, en hechos concretos y sin calificar. Nunca mencionas algo que la foto no muestra.',
+        },
+        {
+          role: 'user',
+          content: [
+            {
+              type: 'text',
+              text: buildInventoryPrompt(
+                selection.areas.flatMap((area) =>
+                  area.criteria.map((criterion) => ({
+                    name: criterion.name,
+                    description: criterion.description,
+                  })),
+                ),
+              ),
+            },
+            { type: 'image_url', image_url: { url: dataUrl } },
+          ],
+        },
+      ],
+      reasoningEffort: options.reasoningEffort ?? 'none',
+      maxTokens: 1200,
+      timeoutMs,
+    });
+    inventory = parseInventory(inventoryResult.text);
+    inventoryUsage = {
+      input: inventoryResult.usage.input,
+      output: inventoryResult.usage.output,
+      total: inventoryResult.usage.total,
+      costUsd: inventoryResult.usage.costUsd ?? 0,
+    };
+  } catch (error) {
+    console.error('Two-pass inventory failed:', error instanceof Error ? error.message : error);
+    inventory = [];
+  }
+
+  // 1. Decision pass — verdicts only. Con autovoto se pregunta varias veces y
+  // se queda la mayoría por criterio. Con inventario, el estado lleva los
+  // hechos de la foto y las preguntas piden calificar contra ellos.
+  const votes = Math.min(MAX_DECISION_VOTES, Math.max(1, options.decisionVotes ?? resolveDecisionVotes()));
+  const catalogState =
+    inventory.length > 0
+      ? `${buildCatalogState(selection.areas, variant)}\n\n## INVENTARIO DE LA FOTO\n${inventory
+          .map((fact) => `- ${fact}`)
+          .join('\n')}`
+      : buildCatalogState(selection.areas, variant);
+  const decisionRequest: DecisionsRequest = {
     apiKey: options.apiKey,
     model: decisionModel,
     // The catalog travels as a plain string part, the shape the Decisions API
     // documents for inline state.
-    state: [buildCatalogState(selection.areas, variant), { type: 'image_url', image_url: { url: dataUrl } }],
-    questions: buildDecisionQuestions(selection.areas, variant),
+    state: [catalogState, { type: 'image_url', image_url: { url: dataUrl } }],
+    questions: buildDecisionQuestions(selection.areas, variant, inventory.length > 0),
     timeoutMs,
-  });
+  };
+  const decision =
+    votes === 1
+      ? await callDecisions(decisionRequest)
+      : voteOnDecisions(await Promise.all(Array.from({ length: votes }, () => callDecisions(decisionRequest))));
 
   const byCriterion = new Map(decision.answers.map((answer) => [answer.questionId, answer]));
 
@@ -323,7 +576,7 @@ export async function runTwoPass(
           {
             role: 'system',
             content:
-              'Escribes descripciones cortas de hallazgos en fotos de puntos de venta. Nunca describes algo que la foto no muestra.',
+              'Escribes descripciones cortas de hallazgos en fotos de puntos de venta. Nunca describes algo que la foto no muestra. Si la foto no permite afirmar la falla, empieza la línea con "NO_VISIBLE:" y di qué falta ver.',
           },
           { role: 'user', content },
         ],
@@ -345,7 +598,16 @@ export async function runTwoPass(
         for (const criterion of areaEntry.criteria) {
           if (criterion.status !== 'fail') continue;
           const text = descriptions[criterion.criterionId];
-          if (text) criterion.failureReason = text;
+          if (!text) continue;
+          // La descripción manda sobre el veredicto cuando dice que la foto no
+          // alcanza: una falla que el propio motor no puede sostener es una
+          // invención contra la sucursal.
+          if (descriptionSaysNoVisible(text)) {
+            criterion.status = 'not_visible';
+            criterion.rawValue = null;
+            continue;
+          }
+          criterion.failureReason = stripNoVisibleMarker(text);
         }
       }
     } catch (error) {
@@ -368,13 +630,14 @@ export async function runTwoPass(
       areas: areaEntries,
     },
     model: `${decisionModel}+${describeModelUsed}`,
+    inventory,
     tokens: {
-      input: decision.usage.input + describeUsage.input,
-      output: decision.usage.output + describeUsage.output,
-      total: decision.usage.total + describeUsage.total,
+      input: decision.usage.input + describeUsage.input + inventoryUsage.input,
+      output: decision.usage.output + describeUsage.output + inventoryUsage.output,
+      total: decision.usage.total + describeUsage.total + inventoryUsage.total,
     },
     processingTimeMs: Date.now() - startedAt,
-    costUsd: (decision.usage.costUsd ?? 0) + (describeUsage.costUsd ?? 0),
+    costUsd: (decision.usage.costUsd ?? 0) + (describeUsage.costUsd ?? 0) + inventoryUsage.costUsd,
     decisionModel,
     describeModel: describeModelUsed,
   };

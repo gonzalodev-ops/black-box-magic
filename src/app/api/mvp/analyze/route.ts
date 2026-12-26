@@ -2,7 +2,7 @@
  * POST /api/mvp/analyze — prueba de evaluación de fotos (MVP Multi Llantas)
  *
  * Sin login y sin cuentas: recibe una foto, la juzga con el motor v3 contra la
- * rúbrica fija de seis criterios y devuelve el puntaje y el estado de cada
+ * rúbrica fija de 31 criterios y devuelve el puntaje y el estado de cada
  * criterio. Pensado para que el cliente suba fotos reales desde el celular.
  *
  * Diferencias con POST /api/analyze:
@@ -13,6 +13,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { analyzeWithConfig } from '@/lib/engine/analyzer';
+import { normalizeImage } from '@/lib/engine/normalize-image';
 import { checkRateLimit } from '@/lib/rate-limit';
 import {
   MULTILLANTAS_MVP_CONFIG,
@@ -94,15 +95,26 @@ export async function POST(request: NextRequest) {
 
   const photoType = normalizePhotoType(body.photo_type);
 
+  // Igual que en el endpoint de visita: el modelo rechaza fotos grandes.
+  let normalized;
+  try {
+    normalized = await normalizeImage(imageBase64);
+  } catch {
+    return NextResponse.json(
+      { error: 'La foto no se pudo leer como imagen. Toma otra.' },
+      { status: 415 },
+    );
+  }
+
   try {
     const analysis = await analyzeWithConfig(
-      imageBase64,
-      mimeType,
+      normalized.imageBase64,
+      normalized.mimeType,
       MULTILLANTAS_MVP_CONFIG,
       geminiKey,
       {
         photoType,
-        // 64 criterios en un pase: la respuesta ronda los 4k tokens de JSON y
+        // 31 criterios en un pase: la respuesta ronda los 4k tokens de JSON y
         // con el tope de 8k el JSON se puede cortar a media respuesta.
         maxOutputTokens: 16384,
         timeoutMs: 55000,

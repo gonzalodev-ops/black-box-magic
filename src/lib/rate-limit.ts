@@ -46,12 +46,12 @@ function envInt(name: string, fallback: number): number {
 export function rateLimitConfig(): RateLimitConfig {
   return {
     windowMinutes: envInt('BBM_IP_WINDOW_MINUTES', 60),
-    maxPerIp: envInt('BBM_IP_MAX_REQUESTS', 20),
+    maxPerIp: envInt('BBM_IP_MAX_REQUESTS', 400),
     // 1,000 fotos al día con el motor nuevo cuestan del orden de 0.37 USD; con
     // el de hoy, unos 4.80 USD. El techo por defecto deja margen para pruebas
     // reales y acota el peor caso.
     maxPhotosPerDay: envInt('BBM_DAILY_MAX_PHOTOS', 1000),
-    maxRequestsPerDay: envInt('BBM_DAILY_MAX_REQUESTS', 400),
+    maxRequestsPerDay: envInt('BBM_DAILY_MAX_REQUESTS', 2000),
   };
 }
 

@@ -583,16 +583,31 @@ export default function MvpPage() {
             <div className="mvp__retake">
               <strong>Conviene repetir la foto.</strong>
               <ul>
-                {result.retakeReasons.map((reason) => (
-                  <li key={reason}>{reason}</li>
-                ))}
+                {result.retakeReasons
+                  .filter((reason) => !reason.startsWith('Faltan '))
+                  .map((reason) => (
+                    <li key={reason}>{reason}</li>
+                  ))}
+              </ul>
+            </div>
+          )}
+
+          {result.retakeReasons.some((reason) => reason.startsWith('Faltan ')) && (
+            <div className="mvp__retake">
+              <strong>Faltan tomas del recorrido.</strong>
+              <ul>
+                {result.retakeReasons
+                  .filter((reason) => reason.startsWith('Faltan '))
+                  .map((reason) => (
+                    <li key={reason}>{reason}</li>
+                  ))}
               </ul>
             </div>
           )}
 
           <p className="mvp__counts">
-            {counts.total} criterios · {counts.pass} cumplen · {counts.fail} no cumplen ·{' '}
-            {counts.hidden} no se ven
+            {counts.total} criterios en juego de los {TOTAL_CRITERIOS} del catálogo · {counts.pass}{' '}
+            cumplen · {counts.fail} no cumplen · {counts.hidden} no se ven
           </p>
 
           {(response?.photos ?? 0) > 1 && (

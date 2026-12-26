@@ -350,6 +350,22 @@ export async function analyzeVisit(
     );
   }
 
+  const judgedCount = rawResponse.areas.reduce(
+    (sum, area) => sum + area.criteria.filter((c) => (c.status ?? 'not_visible') !== 'not_visible').length,
+    0,
+  );
+  const passCount = rawResponse.areas.reduce(
+    (sum, area) => sum + area.criteria.filter((c) => c.status === 'pass').length,
+    0,
+  );
+  const failCount = rawResponse.areas.reduce(
+    (sum, area) => sum + area.criteria.filter((c) => c.status === 'fail').length,
+    0,
+  );
+  const summary = routingEnabled
+    ? `Visita de ${photos.length} fotos: ${judgedCount} de ${routing.coveredCriteria} criterios en juego juzgados (de los ${routing.totalCriteria} del catálogo): ${passCount} cumplen, ${failCount} no cumplen.`
+    : rawResponse.summary;
+
   const result: EngineV3Result = {
     areas: areaResults,
     globalScore,
@@ -361,7 +377,7 @@ export async function analyzeVisit(
     retakeReasons: finalRetakeReasons,
     globalScoringMethod: config.globalScoringMethod,
     escalations: [],
-    summary: rawResponse.summary,
+    summary,
     photoType: rawResponse.photoType,
     configId: config.clientId,
     configVersion: config.version,

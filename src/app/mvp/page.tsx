@@ -426,9 +426,17 @@ export default function MvpPage() {
                 >
                   ×
                 </button>
-                {visitEnabled && tomas.length > 0 && (
-                  <label className="mvp__shot-toma">
-                    <span>Toma {index + 1}</span>
+              </figure>
+            ))}
+          </div>
+
+          {visitEnabled && tomas.length > 0 && (
+            <div className="mvp__tomas">
+              {photos.map((photo, index) => {
+                const chosen = tomas.find((toma) => toma.id === photo.toma);
+                return (
+                  <label key={photo.previewUrl} className="mvp__toma-row">
+                    <span className="mvp__toma-label">Foto {index + 1}</span>
                     <select
                       value={photo.toma}
                       onChange={(event) => setPhotoToma(index, event.target.value)}
@@ -442,16 +450,12 @@ export default function MvpPage() {
                         </option>
                       ))}
                     </select>
-                    {photo.toma && (
-                      <small className="mvp__shot-detail">
-                        {tomas.find((toma) => toma.id === photo.toma)?.detail}
-                      </small>
-                    )}
+                    {chosen && <small className="mvp__toma-detail">{chosen.detail}</small>}
                   </label>
-                )}
-              </figure>
-            ))}
-          </div>
+                );
+              })}
+            </div>
+          )}
 
           {visitEnabled && photos.length < limit && (
             <div className="mvp__actions">
@@ -748,21 +752,30 @@ export default function MvpPage() {
           object-fit: cover;
           display: block;
         }
-        .mvp__shot-toma {
+        .mvp__tomas {
           display: flex;
           flex-direction: column;
-          gap: 0.25rem;
-          font-size: 0.72rem;
-          color: var(--gris);
+          gap: 0.6rem;
+          margin-top: 0.6rem;
         }
-        .mvp__shot-toma select {
+        .mvp__toma-row {
+          display: flex;
+          flex-direction: column;
+          gap: 0.2rem;
+        }
+        .mvp__toma-label {
+          font-size: 0.75rem;
+          font-weight: 700;
+          color: var(--azul);
+        }
+        .mvp__toma-row select {
           width: 100%;
-          font-size: 0.78rem;
-          padding: 0.35rem;
+          font-size: 0.85rem;
+          padding: 0.45rem;
         }
-        .mvp__shot-detail {
-          font-size: 0.68rem;
-          line-height: 1.25;
+        .mvp__toma-detail {
+          font-size: 0.72rem;
+          line-height: 1.3;
           color: var(--gris);
         }
         .mvp__shot-remove {

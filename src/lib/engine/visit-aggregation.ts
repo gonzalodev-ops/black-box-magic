@@ -88,6 +88,8 @@ export interface VisitPhotoDetail {
     toma: string | null;
     /** `true` cuando esa foto se juzgó con el motor de una pasada. */
     fallback: boolean;
+    /** Hechos concretos que el inventario reconoció en la foto (null si falló). */
+    inventory: string[] | null;
   }>;
   /** Un renglón por criterio de la visita, con la foto que lo decidió. */
   verdicts: Array<{
@@ -476,6 +478,7 @@ export async function analyzeVisit(
       name: photo.name ?? null,
       toma: tomaByPhoto[position] ?? null,
       fallback: results[position]?.fallback === true,
+      inventory: results[position]?.inventory ?? null,
     })),
     verdicts: attributeVerdicts(results.map((result) => result.rawResponse)),
   };

@@ -136,6 +136,30 @@ async function fitBudget(photos: PreparedPhoto[]): Promise<PreparedPhoto[]> {
   return tighter;
 }
 
+/**
+ * Traduce la respuesta de error del servidor a algo que la persona pueda hacer.
+ * El servidor ya manda un texto propio en casi todos los casos; cuando no
+ * (por ejemplo un 413 del borde de Vercel, que contesta en texto plano), se
+ * arma el mensaje con el código, sin culpar a la red.
+ */
+async function readServerError(res: Response, fallback: string): Promise<string> {
+  const payload = await res.json().catch(() => null);
+  if (payload?.error) return String(payload.error);
+  if (res.status === 413) {
+    return 'Las fotos pesan más de lo que el servidor acepta. Intenta con menos fotos o con fotos más ligeras.';
+  }
+  if (res.status === 429) {
+    return 'Demasiadas evaluaciones seguidas desde este dispositivo. Espera unos minutos e intenta de nuevo.';
+  }
+  if (res.status === 503) {
+    return 'La evaluación no está disponible en este momento. Intenta de nuevo en un rato.';
+  }
+  if (res.status === 502 || res.status === 504) {
+    return 'El servidor tardó demasiado en contestar. Intenta de nuevo, si puedes con menos fotos.';
+  }
+  return `${fallback} (código ${res.status})`;
+}
+
 async function sendSingle(photo: PreparedPhoto, photoType: string): Promise<SendResult> {
   try {
     const res = await fetch('/api/mvp/analyze', {
@@ -143,13 +167,19 @@ async function sendSingle(photo: PreparedPhoto, photoType: string): Promise<Send
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ image: photo.base64, mime_type: photo.mimeType, photo_type: photoType }),
     });
+    if (!res.ok) {
+      return { error: await readServerError(res, 'No se pudo analizar la foto.') };
+    }
     const payload = await res.json().catch(() => null);
-    if (!res.ok || !payload?.ok) {
-      return { error: payload?.error || 'No se pudo analizar la foto. Intenta de nuevo.' };
+    if (!payload?.ok) {
+      return { error: payload?.error || 'La respuesta del servidor vino incompleta. Intenta de nuevo.' };
     }
     return { payload: payload as AnalyzeResponse };
   } catch {
-    return { error: 'No hubo conexión con el servidor. Revisa tu red e intenta otra vez.' };
+    return {
+      error:
+        'Se cortó la conexión antes de que el servidor contestara. Revisa tu red e intenta otra vez, dejando esta página abierta.',
+    };
   }
 }
 
@@ -171,13 +201,27 @@ async function sendVisit(photos: PreparedPhoto[], photoType: string): Promise<Se
       }),
       signal: controller.signal,
     });
+    if (!res.ok) {
+      return { error: await readServerError(res, 'No se pudo analizar la visita.') };
+    }
     const payload = await res.json().catch(() => null);
-    if (!res.ok || !payload?.ok) {
-      return { error: payload?.error || 'No se pudo analizar la visita. Intenta de nuevo.' };
+    if (!payload?.ok) {
+      return { error: payload?.error || 'La respuesta del servidor vino incompleta. Intenta de nuevo.' };
     }
     return { payload: payload as AnalyzeResponse };
   } catch {
-    return { error: 'No hubo conexión con el servidor. Revisa tu red e intenta otra vez.' };
+    // Abortar no es lo mismo que perder la red: si el servidor pasó del tiempo
+    // máximo, se dice; si la petición se cayó antes, se dice que se cayó.
+    if (controller.signal.aborted) {
+      return {
+        error:
+          'La evaluación pasó del tiempo máximo y se canceló. Intenta de nuevo con menos fotos a la vez.',
+      };
+    }
+    return {
+      error:
+        'Se cortó la conexión antes de que el servidor contestara. Si cambiaste de app o se bloqueó la pantalla, la evaluación se cancela: deja esta página abierta e intenta de nuevo.',
+    };
   } finally {
     clearTimeout(timeout);
   }
@@ -195,11 +239,19 @@ export default function MvpPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [response, setResponse] = useState<AnalyzeResponse | null>(null);
   const [visitEnabled, setVisitEnabled] = useState(false);
+  /** Hasta que el servidor contesta, no se enseña ninguno de los dos modos. */
+  const [capsReady, setCapsReady] = useState(false);
+  /** El pie con modelo, tiempo y cobertura es interno: solo con ?interno=1. */
+  const [showInternals, setShowInternals] = useState(false);
   const [maxPhotos, setMaxPhotos] = useState(1);
   /** Tomas del recorrido, en el orden del protocolo. */
   const [tomas, setTomas] = useState<
     Array<{ id: string; label: string; detail: string; criteria: string[] }>
   >([]);
+
+  useEffect(() => {
+    setShowInternals(new URLSearchParams(window.location.search).get('interno') === '1');
+  }, []);
 
   // El modo de visita se pregunta al servidor: es el mismo interruptor que
   // enciende el motor en dos pasadas. Si la llamada falla, la pantalla se queda
@@ -225,6 +277,9 @@ export default function MvpPage() {
       })
       .catch(() => {
         /* se queda en el modo de una foto */
+      })
+      .finally(() => {
+        if (!cancelled) setCapsReady(true);
       });
     return () => {
       cancelled = true;
@@ -384,12 +439,18 @@ export default function MvpPage() {
 
       <header className="mvp__header">
         <h1 className="mvp__title">
-          {visitEnabled ? 'Evalúa la visita al punto de venta' : 'Evalúa una foto del punto de venta'}
+          {!capsReady
+            ? 'Evaluación del punto de venta'
+            : visitEnabled
+              ? 'Evalúa la visita al punto de venta'
+              : 'Evalúa una foto del punto de venta'}
         </h1>
         <p className="mvp__lead">
-          {visitEnabled
-            ? `Toma o sube hasta ${maxPhotos} fotos de la misma visita. Las revisamos contra los ${TOTAL_CRITERIOS} criterios del catálogo y te damos un solo resultado.`
-            : `Toma o sube una foto. La revisamos contra los ${TOTAL_CRITERIOS} criterios del catálogo y te decimos cuáles cumple, cuáles no y cuáles la foto no alcanza a mostrar.`}
+          {!capsReady
+            ? 'Preparando la evaluación…'
+            : visitEnabled
+              ? `Toma o sube hasta ${maxPhotos} fotos de la misma visita. Las revisamos contra los ${TOTAL_CRITERIOS} criterios del catálogo y te damos un solo resultado.`
+              : `Toma o sube una foto. La revisamos contra los ${TOTAL_CRITERIOS} criterios del catálogo y te decimos cuáles cumple, cuáles no y cuáles la foto no alcanza a mostrar.`}
         </p>
       </header>
 
@@ -410,7 +471,7 @@ export default function MvpPage() {
         onChange={(event) => void onPick(event.target.files)}
       />
 
-      {photos.length === 0 && (
+      {capsReady && photos.length === 0 && (
         <section className="mvp__capture">
           <button className="btn btn--primary mvp__big" onClick={() => cameraRef.current?.click()}>
             Tomar foto
@@ -553,6 +614,9 @@ export default function MvpPage() {
               ? `El modelo está revisando ${photos.length} fotos, una por una. Suele tardar entre 10 y 40 segundos.`
               : 'El modelo está revisando la foto. Suele tardar entre 5 y 15 segundos.'}
           </p>
+          <p className="mvp__loading-hint">
+            No cierres esta página ni cambies de app hasta que salga el resultado.
+          </p>
         </section>
       )}
 
@@ -660,10 +724,12 @@ export default function MvpPage() {
             </section>
           ))}
 
-          <p className="mvp__meta">
-            {response?.meta.model} · {((response?.meta.processing_time_ms ?? 0) / 1000).toFixed(1)} s
-            · cobertura {Math.round(result.rubricCoverage ?? result.coverage)}%
-          </p>
+          {showInternals && (
+            <p className="mvp__meta">
+              {response?.meta.model} · {((response?.meta.processing_time_ms ?? 0) / 1000).toFixed(1)} s
+              · cobertura {Math.round(result.rubricCoverage ?? result.coverage)}%
+            </p>
+          )}
           <p className="mvp__disclaimer">
             Resultado generado por un modelo de visión. Es una prueba: no sustituye la revisión de
             la visita.
@@ -890,6 +956,10 @@ export default function MvpPage() {
           align-items: center;
           gap: 0.75rem;
           font-size: 0.85rem;
+          color: var(--gris);
+        }
+        .mvp__loading-hint {
+          font-size: 0.75rem;
           color: var(--gris);
         }
         .mvp__error {

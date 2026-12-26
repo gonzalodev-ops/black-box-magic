@@ -2,7 +2,7 @@
  * POST /api/mvp/analyze — prueba de evaluación de fotos (MVP Multi Llantas)
  *
  * Sin login y sin cuentas: recibe una foto, la juzga con el motor v3 contra la
- * rúbrica fija de 64 criterios y devuelve el puntaje y el estado de cada
+ * rúbrica fija de 31 criterios y devuelve el puntaje y el estado de cada
  * criterio. Pensado para que el cliente suba fotos reales desde el celular.
  *
  * Diferencias con POST /api/analyze:
@@ -114,7 +114,7 @@ export async function POST(request: NextRequest) {
       geminiKey,
       {
         photoType,
-        // 64 criterios en un pase: la respuesta ronda los 4k tokens de JSON y
+        // 31 criterios en un pase: la respuesta ronda los 4k tokens de JSON y
         // con el tope de 8k el JSON se puede cortar a media respuesta.
         maxOutputTokens: 16384,
         timeoutMs: 55000,

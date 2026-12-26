@@ -14,12 +14,12 @@ describe('Multi Llantas MVP config', () => {
     expect(() => clientConfigSchema.parse(MULTILLANTAS_MVP_CONFIG)).not.toThrow();
   });
 
-  it('covers the whole catalog: 64 criteria in 10 areas', () => {
-    expect(areas).toHaveLength(10);
-    expect(criteria).toHaveLength(64);
+  it('covers the whole catalog: 31 criteria in 9 areas', () => {
+    expect(areas).toHaveLength(9);
+    expect(criteria).toHaveLength(31);
   });
 
-  it('stays inside the engine limits (10 areas, 15 criteria per area)', () => {
+  it('stays inside the engine limits (10 areas max, 15 criteria per area)', () => {
     expect(areas.length).toBeLessThanOrEqual(10);
     for (const area of areas) {
       expect(area.criteria.length).toBeLessThanOrEqual(15);
@@ -27,12 +27,12 @@ describe('Multi Llantas MVP config', () => {
     }
   });
 
-  it('merges the last two catalog areas instead of dropping criteria', () => {
-    const merged = areas.find((area) => area.id === 'servicio_registro');
-    expect(merged).toBeDefined();
-    expect(merged?.criteria).toHaveLength(8);
-    expect(merged?.criteria.map((criterion) => criterion.id)).toContain('area_espera_habilitada');
-    expect(merged?.criteria.map((criterion) => criterion.id)).toContain('cobertura_set_completa');
+  it('names the photo of the walk each criterion comes from', () => {
+    for (const criterion of criteria) {
+      expect(criterion.description).toContain('Foto del recorrido:');
+      expect(criterion.description).toContain('Debe mostrar');
+      expect(criterion.description).toContain('Incumple');
+    }
   });
 
   it('weights the areas to 1 and the criteria to 1 inside each area', () => {

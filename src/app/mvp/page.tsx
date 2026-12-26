@@ -556,30 +556,36 @@ export default function MvpPage() {
           )}
 
           <h2 className="mvp__section">Falta fotografiar</h2>
-          {missedTomas.length === 0 && unseenByToma.length === 0 ? (
-            <p className="mvp__none">No faltó ninguna toma.</p>
+          {missedTomas.length === 0 ? (
+            <p className="mvp__none">No faltó ninguna toma del recorrido.</p>
+          ) : (
+            <ul className="mvp__missing">
+              {missedTomas.map((toma) => (
+                <li key={toma.id}>
+                  <strong>{toma.label}</strong>
+                  <span>Sin foto: {toma.criteria.join(' · ')}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          <h2 className="mvp__section">No se alcanzó a ver en la foto</h2>
+          {unseenByToma.length === 0 ? (
+            <p className="mvp__none">De lo fotografiado, todo se alcanzó a ver.</p>
           ) : (
             <>
-              {missedTomas.length > 0 && (
-                <ul className="mvp__missing">
-                  {missedTomas.map((toma) => (
-                    <li key={toma.id}>
-                      <strong>{toma.label}</strong>
-                      <span>Sin foto: {toma.criteria.join(' · ')}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {unseenByToma.length > 0 && (
-                <ul className="mvp__missing">
-                  {unseenByToma.map((toma) => (
-                    <li key={toma.id}>
-                      <strong>{toma.label}</strong>
-                      <span>No se alcanzó a ver: {toma.criteria.join(' · ')}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
+              <p className="mvp__detail">
+                Estas tomas sí se hicieron. En su foto no se alcanzó a ver lo que pide el criterio, así que no
+                cuentan ni como falta ni como incumplido.
+              </p>
+              <ul className="mvp__missing">
+                {unseenByToma.map((toma) => (
+                  <li key={toma.id}>
+                    <strong>{toma.label}</strong>
+                    <span>{toma.criteria.join(' · ')}</span>
+                  </li>
+                ))}
+              </ul>
             </>
           )}
 

@@ -235,7 +235,7 @@ export function buildCatalogState(
 
 /** One `choice` question per criterion, keyed by criterion id. */
 export const INVENTORY_RULE =
-  'Califica SOLO con el INVENTARIO de la foto. Si un hecho del inventario muestra lo que el criterio pide, cumple. Si muestra lo contrario, no_cumple. Si el inventario no menciona lo que el criterio pide, no_se_ve.';
+  'El INVENTARIO lista lo que esta foto muestra, y esta foto es la toma del recorrido: su zona está en cuadro. No respondas no_se_ve porque la zona esté fuera de cuadro. Si un hecho del inventario muestra lo que el criterio pide, cumple. Si muestra lo contrario, no_cumple. Responde no_se_ve solo cuando el objeto concreto del criterio no aparece ni en el inventario ni en la foto.';
 
 export function buildDecisionQuestions(
   areas: EvaluationArea[],
@@ -389,13 +389,26 @@ export function parseDescriptions(text: string): Record<string, string> {
  * concretos. Los criterios se califican contra esos hechos, así "no se ve"
  * significa "no está en lo que la foto muestra" y no "no me atrevo".
  */
-export function buildInventoryPrompt(): string {
+export function buildInventoryPrompt(
+  criteria: ReadonlyArray<{ name: string; description?: string }> = [],
+): string {
+  const lista = criteria.map((criterion, index) => `${index + 1}. ${criterion.name}`).join('\n');
   return [
     'Eres un inspector visual de puntos de venta de llantas.',
-    'Recibes UNA foto. Antes de calificar nada, haz un inventario de lo que la foto muestra.',
+    'Recibes UNA foto. Es una toma del recorrido: la zona que se ve sí está en cuadro.',
+    'Antes de calificar nada, haz un inventario de lo que la foto muestra.',
+    ...(lista
+      ? [
+          '',
+          'Estos son los criterios que se van a calificar con esta foto:',
+          lista,
+          '',
+          'Para cada criterio de esa lista, escribe al menos un hecho de la foto que lo toque. Si el objeto del criterio no aparece en la foto, escribe exactamente "No se ve: <nombre del criterio>".',
+        ]
+      : []),
     '',
     'Reglas:',
-    '- Solo hechos concretos y verificables: qué equipo se ve, qué llantas y cómo están acomodadas, qué rótulos y marcas se leen, qué muebles y mostradores hay, qué papeles u objetos están en el piso o sobre superficies, si hay personas y qué ropa traen, puertas, paredes, pisos, vehículos.',
+    '- Solo hechos concretos y verificables: qué equipo se ve, qué llantas y cómo están acomodadas, qué rótulos y marcas se leen (cita el texto que se lee), qué muebles y mostradores hay, qué papeles u objetos están en el piso o sobre superficies, si hay personas y qué ropa traen, puertas, paredes, pisos, vehículos.',
     '- Sin calificar: no digas si está bien, mal, ordenado, sucio ni completo.',
     '- Nada que la foto no muestre. Si no se ve, no se menciona. No supongas lo que hay fuera de cuadro.',
     '- Cada hecho en una línea corta, en español de Latinoamérica.',
@@ -460,13 +473,23 @@ export async function runTwoPass(
         {
           role: 'user',
           content: [
-            { type: 'text', text: buildInventoryPrompt() },
+            {
+              type: 'text',
+              text: buildInventoryPrompt(
+                selection.areas.flatMap((area) =>
+                  area.criteria.map((criterion) => ({
+                    name: criterion.name,
+                    description: criterion.description,
+                  })),
+                ),
+              ),
+            },
             { type: 'image_url', image_url: { url: dataUrl } },
           ],
         },
       ],
       reasoningEffort: options.reasoningEffort ?? 'none',
-      maxTokens: 900,
+      maxTokens: 1200,
       timeoutMs,
     });
     inventory = parseInventory(inventoryResult.text);

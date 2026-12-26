@@ -8,8 +8,14 @@
  * visitas y que no crezca sin tope.
  */
 
-import { describe, expect, it } from 'vitest';
-import { isVisitCacheEnabled, MemoryVisitCache, visitCacheKey } from '@/lib/engine/visit-cache';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  isVisitCacheEnabled,
+  KvVisitCache,
+  MemoryVisitCache,
+  resolveVisitCache,
+  visitCacheKey,
+} from '@/lib/engine/visit-cache';
 
 const BASE = {
   images: ['AAAA', 'BBBB'],
@@ -76,5 +82,67 @@ describe('MemoryVisitCache', () => {
     expect(cache.size).toBe(2);
     expect(await cache.get('a')).toBeNull();
     expect(await cache.get('c')).not.toBeNull();
+  });
+});
+
+describe('KvVisitCache', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+  it('lee una entrada guardada', async () => {
+    const fetchMock = vi.fn(async () =>
+      new Response(JSON.stringify({ result: JSON.stringify({ payload: { ok: true }, createdAt: 7 }) }), {
+        status: 200,
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const cache = new KvVisitCache({ url: 'https://kv.example', token: 't' });
+    await expect(cache.get('abc')).resolves.toEqual({ payload: { ok: true }, createdAt: 7 });
+    expect(String(fetchMock.mock.calls[0][0])).toBe('https://kv.example/get/bbm:visita:abc');
+    vi.restoreAllMocks();
+  });
+
+  it('una llave ausente es null', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ result: null }), { status: 200 })));
+    const cache = new KvVisitCache({ url: 'https://kv.example', token: 't' });
+    await expect(cache.get('nada')).resolves.toBeNull();
+    vi.restoreAllMocks();
+  });
+
+  it('un KV caído no truena: se comporta como no encontrado', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('sin red'); }));
+    const cache = new KvVisitCache({ url: 'https://kv.example', token: 't' });
+    await expect(cache.get('x')).resolves.toBeNull();
+    await expect(cache.set('x', { payload: 1, createdAt: 1 })).resolves.toBeUndefined();
+    vi.restoreAllMocks();
+  });
+
+  it('guarda con vigencia', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ result: 'OK' }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const cache = new KvVisitCache({ url: 'https://kv.example', token: 't', ttlSeconds: 3600 });
+    await cache.set('k', { payload: { a: 1 }, createdAt: 2 });
+    expect(String(fetchMock.mock.calls[0][0])).toBe('https://kv.example/set/bbm:visita:k?EX=3600');
+    vi.restoreAllMocks();
+  });
+});
+
+describe('resolveVisitCache', () => {
+  it('apagado por defecto', () => {
+    expect(resolveVisitCache({} as NodeJS.ProcessEnv)).toBeNull();
+  });
+
+  it('con credenciales usa el KV', () => {
+    const cache = resolveVisitCache({
+      BBM_VISIT_CACHE: 'on',
+      KV_REST_API_URL: 'https://kv.example',
+      KV_REST_API_TOKEN: 't',
+    } as NodeJS.ProcessEnv);
+    expect(cache).toBeInstanceOf(KvVisitCache);
+  });
+
+  it('encendido sin credenciales cae a memoria', () => {
+    const cache = resolveVisitCache({ BBM_VISIT_CACHE: 'on' } as NodeJS.ProcessEnv);
+    expect(cache).toBeInstanceOf(MemoryVisitCache);
   });
 });

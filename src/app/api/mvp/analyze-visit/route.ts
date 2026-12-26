@@ -21,7 +21,7 @@ import { analyzeVisit, type VisitPhoto } from '@/lib/engine/visit-aggregation';
 import { normalizeImage } from '@/lib/engine/normalize-image';
 import { MAX_VISIT_PHOTOS, visitCapabilities } from '@/lib/engine/visit-capabilities';
 import { checkRateLimit } from '@/lib/rate-limit';
-import { isVisitCacheEnabled, visitCache, visitCacheKey } from '@/lib/engine/visit-cache';
+import { resolveVisitCache, visitCacheKey } from '@/lib/engine/visit-cache';
 import { resolveDecisionVotes } from '@/lib/engine/two-pass';
 import { MULTILLANTAS_MVP_CONFIG, MVP_CLIENT_ID, MVP_PHOTO_TYPES } from '@/lib/engine/mvp/multillantas-mvp-config';
 
@@ -81,7 +81,8 @@ export async function POST(request: NextRequest) {
   // Caché por visita: las mismas fotos devuelven el mismo resultado, sin volver
   // a llamar al modelo (que no es determinista). Apagada por defecto; se
   // enciende con BBM_VISIT_CACHE=on. No guarda imágenes: la llave es un hash.
-  const cacheKey = isVisitCacheEnabled()
+  const cache = resolveVisitCache();
+  const cacheKey = cache
     ? visitCacheKey({
         images: (body.photos as RawPhoto[]).map((raw) =>
           typeof raw?.image === 'string' ? raw.image.replace(/^data:[^;]+;base64,/, '') : '',
@@ -92,8 +93,8 @@ export async function POST(request: NextRequest) {
         describeModel: process.env.BBM_DESCRIBE_MODEL || undefined,
       })
     : null;
-  if (cacheKey) {
-    const cached = await visitCache.get(cacheKey);
+  if (cache && cacheKey) {
+    const cached = await cache.get(cacheKey);
     if (cached) {
       return NextResponse.json({ ...(cached.payload as Record<string, unknown>), cached: true });
     }
@@ -183,8 +184,8 @@ export async function POST(request: NextRequest) {
         decision_votes: resolveDecisionVotes(),
       },
     };
-    if (cacheKey) {
-      await visitCache.set(cacheKey, { payload, createdAt: Date.now() });
+    if (cache && cacheKey) {
+      await cache.set(cacheKey, { payload, createdAt: Date.now() });
     }
     return NextResponse.json(payload);
   } catch (error) {

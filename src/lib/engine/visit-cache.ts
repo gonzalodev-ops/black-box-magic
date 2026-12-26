@@ -106,3 +106,82 @@ export class MemoryVisitCache implements VisitCacheStore {
 
 /** El almacén que usa la ruta. Cambiarlo por uno externo es cambiar esta línea. */
 export const visitCache: VisitCacheStore = new MemoryVisitCache();
+
+// ─── Almacén externo (Vercel KV / Upstash por REST) ───
+
+export interface KvRestConfig {
+  /** `KV_REST_API_URL` o `UPSTASH_REDIS_REST_URL`. */
+  url: string;
+  /** `KV_REST_API_TOKEN` o `UPSTASH_REDIS_REST_TOKEN`. */
+  token: string;
+  /** Prefijo de las llaves, para no chocar con otro uso del mismo KV. */
+  keyPrefix?: string;
+  /** Vigencia de cada entrada. Default: 7 días. */
+  ttlSeconds?: number;
+  timeoutMs?: number;
+}
+
+const DEFAULT_TTL_SECONDS = 7 * 24 * 60 * 60;
+
+/**
+ * Guarda el resultado en un KV compatible con Upstash por REST (el que Vercel
+ * ofrece como KV). Dos comandos por visita: un GET y un SET con vigencia.
+ */
+export class KvVisitCache implements VisitCacheStore {
+  private readonly prefix: string;
+  private readonly ttl: number;
+  private readonly timeoutMs: number;
+
+  constructor(private readonly config: KvRestConfig) {
+    this.prefix = config.keyPrefix ?? 'bbm:visita:';
+    this.ttl = config.ttlSeconds ?? DEFAULT_TTL_SECONDS;
+    this.timeoutMs = config.timeoutMs ?? 2000;
+  }
+
+  private headers(): Record<string, string> {
+    return { Authorization: `Bearer ${this.config.token}` };
+  }
+
+  async get(key: string): Promise<VisitCacheEntry | null> {
+    try {
+      const response = await fetch(`${this.config.url}/get/${this.prefix}${key}`, {
+        headers: this.headers(),
+        signal: AbortSignal.timeout(this.timeoutMs),
+      });
+      if (!response.ok) return null;
+      const body = (await response.json()) as { result?: string | null };
+      if (!body?.result) return null;
+      const parsed = JSON.parse(body.result) as VisitCacheEntry;
+      if (!parsed || typeof parsed.createdAt !== 'number') return null;
+      return parsed;
+    } catch {
+      // Un KV caído no puede tumbar la evaluación: se trata como no encontrado.
+      return null;
+    }
+  }
+
+  async set(key: string, entry: VisitCacheEntry): Promise<void> {
+    try {
+      await fetch(`${this.config.url}/set/${this.prefix}${key}?EX=${this.ttl}`, {
+        method: 'POST',
+        headers: this.headers(),
+        body: JSON.stringify(entry),
+        signal: AbortSignal.timeout(this.timeoutMs),
+      });
+    } catch {
+      // Igual que en `get`: guardar es una mejora, no un requisito.
+    }
+  }
+}
+
+/**
+ * Elige el almacén: KV si está encendido y hay credenciales, memoria si no.
+ * `null` cuando el guardado está apagado.
+ */
+export function resolveVisitCache(env: NodeJS.ProcessEnv = process.env): VisitCacheStore | null {
+  if (!isVisitCacheEnabled(env)) return null;
+  const url = env.KV_REST_API_URL ?? env.UPSTASH_REDIS_REST_URL;
+  const token = env.KV_REST_API_TOKEN ?? env.UPSTASH_REDIS_REST_TOKEN;
+  if (url && token) return new KvVisitCache({ url, token });
+  return visitCache;
+}

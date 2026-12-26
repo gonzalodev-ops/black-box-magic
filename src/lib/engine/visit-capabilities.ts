@@ -12,10 +12,10 @@
  */
 
 import { resolveEngineMode } from '@/lib/engine/analyzer';
-import { MVP_TOMAS } from '@/lib/engine/mvp/multillantas-mvp-config';
+import { MVP_TOMAS, MULTILLANTAS_MVP_CONFIG } from '@/lib/engine/mvp/multillantas-mvp-config';
 
 /** Tope de fotos por visita, compartido por la página y el endpoint. */
-export const MAX_VISIT_PHOTOS = 12;
+export const MAX_VISIT_PHOTOS = 24;
 
 export interface VisitCapabilities {
   /** `true` cuando la página puede mandar varias fotos en una sola evaluación. */
@@ -27,7 +27,7 @@ export interface VisitCapabilities {
    * foto; el motor juzga cada criterio solo contra su toma. `detail` es lo que
    * la página le muestra para que no tenga que adivinar cuál es la 7.
    */
-  tomas: Array<{ id: string; label: string; detail: string }>;
+  tomas: Array<{ id: string; label: string; detail: string; criteria: string[] }>;
 }
 
 export function visitCapabilities(env: NodeJS.ProcessEnv = process.env): VisitCapabilities {
@@ -36,6 +36,18 @@ export function visitCapabilities(env: NodeJS.ProcessEnv = process.env): VisitCa
     visit: engine === 'two-pass',
     maxPhotos: MAX_VISIT_PHOTOS,
     engine,
-    tomas: MVP_TOMAS.map((toma) => ({ id: toma.id, label: toma.label, detail: toma.detail })),
+    tomas: MVP_TOMAS.map((toma) => ({
+      id: toma.id,
+      label: toma.label,
+      detail: toma.detail,
+      // Nombres de los criterios que cubre, para que el promotor vea qué se
+      // juzga con esa toma antes de evaluar.
+      criteria: toma.criteria.map(
+        (criterionId) =>
+          MULTILLANTAS_MVP_CONFIG.evaluationAreas
+            .flatMap((area) => area.criteria)
+            .find((criterion) => criterion.id === criterionId)?.name ?? criterionId,
+      ),
+    })),
   };
 }

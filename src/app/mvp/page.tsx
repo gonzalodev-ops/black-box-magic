@@ -196,7 +196,9 @@ export default function MvpPage() {
   const [visitEnabled, setVisitEnabled] = useState(false);
   const [maxPhotos, setMaxPhotos] = useState(1);
   /** Tomas del recorrido, en el orden del protocolo. */
-  const [tomas, setTomas] = useState<Array<{ id: string; label: string; detail: string }>>([]);
+  const [tomas, setTomas] = useState<
+    Array<{ id: string; label: string; detail: string; criteria: string[] }>
+  >([]);
 
   // El modo de visita se pregunta al servidor: es el mismo interruptor que
   // enciende el motor en dos pasadas. Si la llamada falla, la pantalla se queda
@@ -212,7 +214,9 @@ export default function MvpPage() {
         if (Array.isArray(payload.tomas)) {
           setTomas(
             payload.tomas.filter(
-              (t: unknown): t is { id: string; label: string; detail: string } =>
+              (
+                t: unknown,
+              ): t is { id: string; label: string; detail: string; criteria: string[] } =>
                 typeof t === 'object' && t !== null && typeof (t as { id?: unknown }).id === 'string',
             ),
           );
@@ -348,6 +352,13 @@ export default function MvpPage() {
     }
   }, [photos, photoType, visitEnabled, tomas.length]);
 
+  const criterionStatusByName = new Map<string, CriterionStatus>();
+  for (const area of response?.result?.areas ?? []) {
+    for (const criterion of area.criteria) {
+      criterionStatusByName.set(criterion.criterionName, criterion.status);
+    }
+  }
+
   const result = response?.result;
   const criteria = result?.areas.flatMap((area) => area.criteria) ?? [];
   const counts = {
@@ -451,6 +462,18 @@ export default function MvpPage() {
                       ))}
                     </select>
                     {chosen && <small className="mvp__toma-detail">{chosen.detail}</small>}
+                    {chosen && chosen.criteria.length > 0 && (
+                      <ul className="mvp__toma-criteria">
+                        {chosen.criteria.map((name) => {
+                          const verdict = criterionStatusByName.get(name);
+                          return (
+                            <li key={name} className={`mvp__toma-criterion mvp__toma-criterion--${verdict ?? 'pending'}`}>
+                              <span aria-hidden="true">{verdict ? STATUS_MARK[verdict] : '·'}</span> {name}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
                   </label>
                 );
               })}
@@ -772,6 +795,19 @@ export default function MvpPage() {
           width: 100%;
           font-size: 0.85rem;
           padding: 0.45rem;
+        }
+        .mvp__toma-criteria {
+          margin: 0.15rem 0 0 1rem;
+          padding: 0;
+          list-style: none;
+          font-size: 0.7rem;
+          color: var(--gris);
+        }
+        .mvp__toma-criterion--pass {
+          color: #15803d;
+        }
+        .mvp__toma-criterion--fail {
+          color: var(--rojo);
         }
         .mvp__toma-detail {
           font-size: 0.72rem;

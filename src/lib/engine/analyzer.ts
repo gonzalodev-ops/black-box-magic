@@ -22,6 +22,7 @@
 import { analyzeImage } from '@/lib/gemini';
 import { buildAnalysisPrompt } from '@/lib/engine/prompt-builder';
 import { selectAreasForPhotoType } from '@/lib/engine/photo-type';
+import { runTwoPass } from '@/lib/engine/two-pass';
 import { evaluateEscalation } from '@/lib/engine/escalation';
 import type {
   ClientConfig,
@@ -486,18 +487,36 @@ export interface AnalyzeWithConfigResult {
   processing_time_ms: number;
 }
 
-export async function analyzeWithConfig(
+export type EngineMode = 'single' | 'two-pass';
+
+/**
+ * Which engine answers a photo.
+ *
+ * `two-pass` only when the operator asked for it AND there is an OpenRouter key:
+ * a half-configured deployment must keep working exactly as it does today.
+ */
+export function resolveEngineMode(env: NodeJS.ProcessEnv = process.env): EngineMode {
+  const requested = (env.BBM_ENGINE_MODE ?? 'single').trim().toLowerCase();
+  if (requested !== 'two-pass') return 'single';
+  return env.OPENROUTER_API_KEY ? 'two-pass' : 'single';
+}
+
+interface PassResult {
+  rawResponse: RawLLMResponse;
+  model: string;
+  tokens: { input: number; output: number; total: number };
+  processing_time_ms: number;
+}
+
+/** Today's path: one Gemini call that both decides and writes. */
+async function runSinglePass(
   imageBase64: string,
   mimeType: string,
   config: ClientConfig,
   apiKey: string,
-  options: AnalyzeOptions = {},
-): Promise<AnalyzeWithConfigResult> {
+  options: AnalyzeOptions,
+): Promise<PassResult> {
   const timeoutMs = options.timeoutMs ?? 55000;
-  // The prompt and the scoring must agree on which areas this photo is judged
-  // against: a filtered prompt with unfiltered scoring would score the missing
-  // areas as `not_visible` and send every photo to a retake.
-  const selection = selectAreasForPhotoType(config.evaluationAreas, options.photoType);
   const prompt = buildAnalysisPrompt(config, { photoType: options.photoType });
   let timeoutId: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -509,7 +528,79 @@ export async function analyzeWithConfig(
     ]);
     clearTimeout(timeoutId);
 
-  const rawResponse = parseRawLLMResponse(geminiResult.data, config);
+    return {
+      rawResponse: parseRawLLMResponse(geminiResult.data, config),
+      model: geminiResult.model,
+      tokens: geminiResult.tokens,
+      processing_time_ms: geminiResult.processing_time_ms,
+    };
+  } catch (error) {
+    clearTimeout(timeoutId);
+    throw error;
+  }
+}
+
+/** Two passes: a decision model that only decides, a writer that only writes. */
+async function runTwoPassPass(
+  imageBase64: string,
+  mimeType: string,
+  config: ClientConfig,
+  apiKey: string,
+  options: AnalyzeOptions,
+): Promise<PassResult> {
+  const pass = await runTwoPass(imageBase64, mimeType, config, {
+    photoType: options.photoType,
+    apiKey,
+    decisionModel: process.env.BBM_DECISION_MODEL || undefined,
+    describeModel: process.env.BBM_DESCRIBE_MODEL || undefined,
+    reasoningEffort: (process.env.BBM_DESCRIBE_REASONING as 'none' | 'low' | 'medium' | 'high') || 'none',
+    timeoutMs: options.timeoutMs ?? 45000,
+  });
+
+  return {
+    rawResponse: pass.rawResponse,
+    model: pass.model,
+    tokens: pass.tokens,
+    processing_time_ms: pass.processingTimeMs,
+  };
+}
+
+export async function analyzeWithConfig(
+  imageBase64: string,
+  mimeType: string,
+  config: ClientConfig,
+  apiKey: string,
+  options: AnalyzeOptions = {},
+): Promise<AnalyzeWithConfigResult> {
+  // The prompt and the scoring must agree on which areas this photo is judged
+  // against: a filtered prompt with unfiltered scoring would score the missing
+  // areas as `not_visible` and send every photo to a retake.
+  const selection = selectAreasForPhotoType(config.evaluationAreas, options.photoType);
+
+  let pass: PassResult;
+  if (resolveEngineMode() === 'two-pass') {
+    try {
+      pass = await runTwoPassPass(
+        imageBase64,
+        mimeType,
+        config,
+        process.env.OPENROUTER_API_KEY as string,
+        options,
+      );
+    } catch (error) {
+      // A failing decision pass must not cost the photo: fall back to the path
+      // that already works, and leave a trace in the logs.
+      console.error(
+        'Two-pass engine failed, falling back to single pass:',
+        error instanceof Error ? error.message : String(error),
+      );
+      pass = await runSinglePass(imageBase64, mimeType, config, apiKey, options);
+    }
+  } else {
+    pass = await runSinglePass(imageBase64, mimeType, config, apiKey, options);
+  }
+
+  const rawResponse = pass.rawResponse;
 
   // Score each area server-side
   const areaResults: AreaResult[] = selection.areas.map((area) => {
@@ -548,12 +639,8 @@ export async function analyzeWithConfig(
 
   return {
     result: engineResult,
-    model: geminiResult.model,
-    tokens: geminiResult.tokens,
-    processing_time_ms: geminiResult.processing_time_ms,
+    model: pass.model,
+    tokens: pass.tokens,
+    processing_time_ms: pass.processing_time_ms,
   };
-  } catch (error) {
-    clearTimeout(timeoutId);
-    throw error;
-  }
 }

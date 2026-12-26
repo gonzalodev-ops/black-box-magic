@@ -83,6 +83,11 @@ export interface EvaluationCriterion {
   weight: number;
   critical: boolean; // if failed, entire area fails
   scaleRange?: [number, number]; // for type 'scale' (e.g., [1, 5])
+  /**
+   * Toma del recorrido que cubre este criterio (id de `MVP_TOMAS`). El promotor
+   * elige la toma de cada foto y el criterio se juzga solo con sus tomas.
+   */
+  toma?: string;
 }
 
 export interface ReferenceImage {
@@ -131,6 +136,8 @@ export interface EngineV3Result {
   outcome: ResultStatus;
   /** 0-100: share of the configured weight that the photo actually showed. */
   coverage: number;
+  /** 0-100: share of the rubric actually judged. Es el número que se muestra. */
+  rubricCoverage?: number;
   /** true when the photo does not support a verdict and must be retaken. */
   retakeRequired: boolean;
   /** Human-readable reasons for retakeRequired (empty when false). */

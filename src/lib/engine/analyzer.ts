@@ -645,7 +645,7 @@ export async function analyzeWithConfig(
   });
 
   // Calculate global score
-  const { globalScore, passed, outcome, coverage, retakeRequired, retakeReasons } =
+  const { globalScore, passed, outcome, coverage, rubricCoverage, retakeRequired, retakeReasons } =
     calculateGlobalScore(areaResults, config);
 
   // Build partial result for escalation evaluation
@@ -655,6 +655,7 @@ export async function analyzeWithConfig(
     passed,
     outcome,
     coverage,
+    rubricCoverage,
     retakeRequired,
     retakeReasons,
     globalScoringMethod: config.globalScoringMethod,

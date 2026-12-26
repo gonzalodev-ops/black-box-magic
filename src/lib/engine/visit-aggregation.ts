@@ -200,7 +200,7 @@ export async function analyzeVisit(
     return areaResult;
   });
 
-  const { globalScore, passed, outcome, coverage, retakeRequired, retakeReasons } =
+  const { globalScore, passed, outcome, coverage, rubricCoverage, retakeRequired, retakeReasons } =
     calculateGlobalScore(areaResults, config);
 
   // Un criterio cuenta como recuperado cuando al menos una foto no lo veía y
@@ -230,6 +230,7 @@ export async function analyzeVisit(
     passed,
     outcome,
     coverage,
+    rubricCoverage,
     retakeRequired,
     retakeReasons,
     globalScoringMethod: config.globalScoringMethod,

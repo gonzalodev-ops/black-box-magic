@@ -86,7 +86,7 @@ export async function POST(request: NextRequest) {
           typeof raw?.image === 'string' ? raw.image.replace(/^data:[^;]+;base64,/, '') : '',
         ),
         photoTypes: (body.photos as RawPhoto[]).map((raw) => normalizePhotoType(raw?.photo_type)),
-        configVersion: MULTILLANTAS_MVP_CONFIG.version,
+        configVersion: String(MULTILLANTAS_MVP_CONFIG.version),
         decisionModel: process.env.BBM_DECISION_MODEL || undefined,
         describeModel: process.env.BBM_DESCRIBE_MODEL || undefined,
       })

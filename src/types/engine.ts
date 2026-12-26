@@ -131,6 +131,8 @@ export interface EngineV3Result {
   outcome: ResultStatus;
   /** 0-100: share of the configured weight that the photo actually showed. */
   coverage: number;
+  /** 0-100: share of the rubric actually judged. Es el número que se muestra. */
+  rubricCoverage?: number;
   /** true when the photo does not support a verdict and must be retaken. */
   retakeRequired: boolean;
   /** Human-readable reasons for retakeRequired (empty when false). */

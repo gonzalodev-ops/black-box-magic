@@ -15,7 +15,7 @@
  * foto, que es el de hoy.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { EngineV3Result, CriterionStatus } from '@/types/engine';
 import { MVP_PHOTO_TYPES } from '@/lib/engine/mvp/multillantas-mvp-config';
 
@@ -230,229 +230,186 @@ async function sendVisit(photos: PreparedPhoto[], photoType: string): Promise<Se
 export default function MvpPage() {
   const cameraRef = useRef<HTMLInputElement>(null);
   const galleryRef = useRef<HTMLInputElement>(null);
-
-  const [photos, setPhotos] = useState<PreparedPhoto[]>([]);
-  const [photoType, setPhotoType] = useState('general');
-  const [status, setStatus] = useState<'idle' | 'analyzing' | 'done'>('idle');
-  const [elapsed, setElapsed] = useState(0);
+  const [tomas, setTomas] = useState<Toma[]>([]);
+  const [ready, setReady] = useState(false);
+  const [step, setStep] = useState<Step>('intro');
+  const [index, setIndex] = useState(0);
+  const [shots, setShots] = useState<Shot[]>([]);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [response, setResponse] = useState<AnalyzeResponse | null>(null);
-  const [visitEnabled, setVisitEnabled] = useState(false);
-  /** Hasta que el servidor contesta, no se enseña ninguno de los dos modos. */
-  const [capsReady, setCapsReady] = useState(false);
-  /** El pie con modelo, tiempo y cobertura es interno: solo con ?interno=1. */
-  const [showInternals, setShowInternals] = useState(false);
-  const [maxPhotos, setMaxPhotos] = useState(1);
-  /** Tomas del recorrido, en el orden del protocolo. */
-  const [tomas, setTomas] = useState<
-    Array<{ id: string; label: string; detail: string; criteria: string[] }>
-  >([]);
+  const [response, setResponse] = useState<VisitResponse | null>(null);
+  const [elapsed, setElapsed] = useState(0);
 
-  useEffect(() => {
-    setShowInternals(new URLSearchParams(window.location.search).get('interno') === '1');
-  }, []);
-
-  // El modo de visita se pregunta al servidor: es el mismo interruptor que
-  // enciende el motor en dos pasadas. Si la llamada falla, la pantalla se queda
-  // como está hoy, una foto a la vez.
+  // El recorrido viene del servidor: son las mismas tomas del protocolo, en orden.
   useEffect(() => {
     let cancelled = false;
     fetch('/api/mvp/capabilities')
       .then((res) => (res.ok ? res.json() : null))
       .then((payload) => {
-        if (cancelled || !payload?.visit) return;
-        setVisitEnabled(true);
-        setMaxPhotos(typeof payload.max_photos === 'number' ? payload.max_photos : MAX_PHOTOS);
-        if (Array.isArray(payload.tomas)) {
-          setTomas(
-            payload.tomas.filter(
-              (
-                t: unknown,
-              ): t is { id: string; label: string; detail: string; criteria: string[] } =>
-                typeof t === 'object' && t !== null && typeof (t as { id?: unknown }).id === 'string',
-            ),
-          );
-        }
+        if (cancelled || !Array.isArray(payload?.tomas)) return;
+        setTomas(
+          payload.tomas.filter(
+            (t: unknown): t is Toma =>
+              typeof t === 'object' && t !== null && typeof (t as { id?: unknown }).id === 'string',
+          ),
+        );
       })
       .catch(() => {
-        /* se queda en el modo de una foto */
+        /* sin tomas no hay recorrido: se queda en la entrada */
       })
       .finally(() => {
-        if (!cancelled) setCapsReady(true);
+        if (!cancelled) setReady(true);
       });
     return () => {
       cancelled = true;
     };
   }, []);
 
-  const limit = visitEnabled ? maxPhotos : 1;
+  useEffect(() => {
+    if (step !== 'analyzing') return;
+    const timer = setInterval(() => setElapsed((seconds) => seconds + 1), 1000);
+    return () => clearInterval(timer);
+  }, [step]);
 
-  const clearAll = useCallback(() => {
-    setPhotos((current) => {
-      current.forEach((photo) => URL.revokeObjectURL(photo.previewUrl));
+  const goNext = useCallback(
+    (next: number) => {
+      if (next >= tomas.length) {
+        setStep('review');
+        return;
+      }
+      setIndex(next);
+      setStep('capture');
+    },
+    [tomas.length],
+  );
+
+  const onPick = useCallback(
+    async (files: FileList | null) => {
+      const toma = tomas[index];
+      if (!files || files.length === 0 || !toma) return;
+      const file = files[0];
+      setBusy(true);
+      setError(null);
+      try {
+        const encoded = await fileToResizedBase64(file, VISIT_MAX_EDGE, VISIT_JPEG_QUALITY);
+        const shot: Shot = {
+          file,
+          base64: encoded.base64,
+          mimeType: encoded.mimeType,
+          previewUrl: URL.createObjectURL(file),
+          toma: toma.id,
+          tomaLabel: toma.label,
+        };
+        setShots((current) => [...current.filter((item) => item.toma !== toma.id), shot]);
+        goNext(index + 1);
+      } catch {
+        setError('No se pudo preparar esa foto. Intenta con otra.');
+      } finally {
+        setBusy(false);
+        if (cameraRef.current) cameraRef.current.value = '';
+        if (galleryRef.current) galleryRef.current.value = '';
+      }
+    },
+    [goNext, index, tomas],
+  );
+
+  // Las fotos se mandan en el orden del recorrido, no en el orden en que se tomaron.
+  const orderedShots = useMemo(
+    () =>
+      tomas
+        .map((toma) => shots.find((shot) => shot.toma === toma.id))
+        .filter((shot): shot is Shot => Boolean(shot)),
+    [shots, tomas],
+  );
+
+  const evaluate = useCallback(async () => {
+    if (orderedShots.length === 0) {
+      setError('Toma al menos una foto para evaluar.');
+      return;
+    }
+    setStep('analyzing');
+    setElapsed(0);
+    setError(null);
+    // Si las fotos juntas pasan del presupuesto del cuerpo, se recomprimen antes de mandarlas.
+    const prepared = await fitBudget(
+      orderedShots.map((shot) => ({
+        file: shot.file,
+        base64: shot.base64,
+        mimeType: shot.mimeType,
+        previewUrl: shot.previewUrl,
+        toma: shot.toma,
+      })),
+    );
+    const result = await sendVisit(prepared, 'general');
+    if ('error' in result) {
+      setError(result.error);
+      setStep('review');
+      return;
+    }
+    setResponse(result.payload as VisitResponse);
+    setStep('result');
+  }, [orderedShots]);
+
+  const restart = useCallback(() => {
+    setShots((current) => {
+      current.forEach((shot) => URL.revokeObjectURL(shot.previewUrl));
       return [];
     });
     setResponse(null);
     setError(null);
-    setNotice(null);
-    setStatus('idle');
-    setElapsed(0);
-    if (cameraRef.current) cameraRef.current.value = '';
-    if (galleryRef.current) galleryRef.current.value = '';
+    setIndex(0);
+    setStep('intro');
   }, []);
-
-  const onPick = useCallback(
-    async (files: FileList | null) => {
-      if (!files || files.length === 0) return;
-      setError(null);
-      setNotice(null);
-      setResponse(null);
-      setStatus('idle');
-      const room = limit - photos.length;
-      if (room <= 0) {
-        setError(`Una visita admite hasta ${limit} fotos. Quita una para agregar otra.`);
-        return;
-      }
-      const picked = Array.from(files).slice(0, room);
-      const prepared: PreparedPhoto[] = [];
-      for (const file of picked) {
-        try {
-          const encoded = await fileToResizedBase64(
-            file,
-            visitEnabled ? VISIT_MAX_EDGE : MAX_EDGE,
-            visitEnabled ? VISIT_JPEG_QUALITY : JPEG_QUALITY,
-          );
-          prepared.push({
-            file,
-            base64: encoded.base64,
-            mimeType: encoded.mimeType,
-            previewUrl: URL.createObjectURL(file),
-            toma: '',
-          });
-        } catch {
-          setError('No se pudo preparar esa foto. Intenta con otra.');
-        }
-      }
-      if (prepared.length > 0) {
-        setPhotos((current) => [...current, ...prepared].slice(0, limit));
-      }
-      if (cameraRef.current) cameraRef.current.value = '';
-      if (galleryRef.current) galleryRef.current.value = '';
-    },
-    [limit, photos.length, visitEnabled],
-  );
-
-  const setPhotoToma = useCallback((index: number, toma: string) => {
-    setPhotos((current) => current.map((photo, position) => (position === index ? { ...photo, toma } : photo)));
-    setResponse(null);
-    setError(null);
-    setStatus('idle');
-  }, []);
-
-  const removePhoto = useCallback((index: number) => {
-    setPhotos((current) => {
-      const photo = current[index];
-      if (photo) URL.revokeObjectURL(photo.previewUrl);
-      return current.filter((_, position) => position !== index);
-    });
-    setResponse(null);
-    setError(null);
-    setNotice(null);
-    setStatus('idle');
-  }, []);
-
-  const missingToma = visitEnabled && tomas.length > 0 ? photos.some((photo) => !photo.toma) : false;
-
-  const analyze = useCallback(async () => {
-    if (photos.length === 0) return;
-    if (visitEnabled && tomas.length > 0 && photos.some((photo) => !photo.toma)) {
-      setError('Elige la toma del recorrido en cada foto. Así cada criterio se juzga con la foto que le toca.');
-      return;
-    }
-    setStatus('analyzing');
-    setError(null);
-    setNotice(null);
-    setResponse(null);
-    const startedAt = Date.now();
-    const timer = setInterval(() => setElapsed(Math.round((Date.now() - startedAt) / 1000)), 500);
-    try {
-      let result: SendResult | null = null;
-      if (visitEnabled) {
-        result = await sendVisit(await fitBudget(photos), photoType);
-        if ('error' in result) {
-          // El modo nuevo falló: se cae al de hoy con la primera foto, que es
-          // lo que la página hacía antes de existir la visita.
-          const single = await sendSingle(photos[0], photoType);
-          if (!('error' in single)) {
-            result = single;
-            setNotice(
-              photos.length > 1
-                ? 'No se pudo evaluar la visita completa. Evaluamos la primera foto.'
-                : null,
-            );
-          }
-        }
-      } else {
-        result = await sendSingle(photos[0], photoType);
-      }
-      if (!result || 'error' in result) {
-        setError(result?.error || 'No se pudo analizar la foto. Intenta de nuevo.');
-        setStatus('idle');
-        return;
-      }
-      setResponse(result.payload);
-      setStatus('done');
-    } finally {
-      clearInterval(timer);
-    }
-  }, [photos, photoType, visitEnabled, tomas.length]);
-
-  const criterionStatusByName = new Map<string, CriterionStatus>();
-  for (const area of response?.result?.areas ?? []) {
-    for (const criterion of area.criteria) {
-      criterionStatusByName.set(criterion.criterionName, criterion.status);
-    }
-  }
 
   const result = response?.result;
-  const criteria = result?.areas.flatMap((area) => area.criteria) ?? [];
-  const counts = {
-    total: criteria.length,
-    pass: criteria.filter((criterion) => criterion.status === 'pass').length,
-    fail: criteria.filter((criterion) => criterion.status === 'fail').length,
-    hidden: criteria.filter((criterion) => criterion.status === 'not_visible').length,
+  const areas = result?.areas ?? [];
+
+  const photoFor = (criterionId: string): string | undefined => {
+    const verdict = response?.photo_detail?.verdicts.find((item) => item.criterionId === criterionId);
+    if (!verdict || verdict.photoIndex == null) return undefined;
+    return orderedShots[verdict.photoIndex - 1]?.previewUrl;
   };
-  // A photo that does not support a verdict shows no score and no "no cumple":
-  // the engine returns `inconclusive` and asks for a retake instead.
-  const showScore = !!result && result.outcome !== 'inconclusive' && result.globalScore !== null;
-  const scoreLabel = showScore && result?.globalScore != null
-    ? Math.round(result.globalScore).toString()
-    : '—';
+
+  const findings = areas
+    .flatMap((area) =>
+      area.criteria
+        .filter((criterion) => criterion.status === 'fail')
+        .map((criterion) => ({
+          criterionId: criterion.criterionId,
+          criterionName: criterion.criterionName,
+          reason: criterion.failureReason || '',
+          areaWeight: area.weight,
+        })),
+    )
+    .sort((a, b) => b.areaWeight - a.areaWeight)
+    .filter((finding) => Boolean(photoFor(finding.criterionId)));
+
+  const good = areas
+    .flatMap((area) =>
+      area.criteria
+        .filter((criterion) => criterion.status === 'pass')
+        .map((criterion) => ({
+          criterionId: criterion.criterionId,
+          criterionName: criterion.criterionName,
+          areaWeight: area.weight,
+        })),
+    )
+    .sort((a, b) => b.areaWeight - a.areaWeight);
+
+  const missedTomas = tomas.filter((toma) => !shots.some((shot) => shot.toma === toma.id));
+  const unseen = areas.flatMap((area) =>
+    area.criteria
+      .filter((criterion) => criterion.status === 'not_visible')
+      .map((criterion) => ({ criterionId: criterion.criterionId, criterionName: criterion.criterionName })),
+  );
+
+  const progress = tomas.length > 0 ? Math.round((shots.length / tomas.length) * 100) : 0;
 
   return (
     <main className="mvp">
-      <div className="mvp__topbar">
-        <img className="mvp__logo" src={LOGO} alt="Multi Llantas Nieto" />
-        <span className="mvp__topbar-tag">Prueba de evaluación</span>
+      <div className="mvp__top">
+        <img className="mvp__logo" src={LOGO} alt="Multi Llantas" />
       </div>
-
-      <header className="mvp__header">
-        <h1 className="mvp__title">
-          {!capsReady
-            ? 'Evaluación del punto de venta'
-            : visitEnabled
-              ? 'Evalúa la visita al punto de venta'
-              : 'Evalúa una foto del punto de venta'}
-        </h1>
-        <p className="mvp__lead">
-          {!capsReady
-            ? 'Preparando la evaluación…'
-            : visitEnabled
-              ? `Toma o sube hasta ${maxPhotos} fotos de la misma visita. Las revisamos contra los ${TOTAL_CRITERIOS} criterios del catálogo y te damos un solo resultado.`
-              : `Toma o sube una foto. La revisamos contra los ${TOTAL_CRITERIOS} criterios del catálogo y te decimos cuáles cumple, cuáles no y cuáles la foto no alcanza a mostrar.`}
-        </p>
-      </header>
 
       <input
         ref={cameraRef}
@@ -466,276 +423,174 @@ export default function MvpPage() {
         ref={galleryRef}
         type="file"
         accept="image/*"
-        multiple={visitEnabled}
         hidden
         onChange={(event) => void onPick(event.target.files)}
       />
 
-      {capsReady && photos.length === 0 && (
-        <section className="mvp__capture">
-          <button className="btn btn--primary mvp__big" onClick={() => cameraRef.current?.click()}>
+      {step === 'intro' && (
+        <section className="mvp__intro">
+          <h1 className="mvp__title">Recorrido del punto de venta</h1>
+          <p className="mvp__lead">
+            Vamos a recorrer la sucursal toma por toma. En cada una te decimos qué fotografiar. Al final te decimos qué
+            hay que corregir.
+          </p>
+          <button
+            className="btn btn--primary mvp__big"
+            onClick={() => {
+              setIndex(0);
+              setStep('capture');
+            }}
+            disabled={!ready || tomas.length === 0}
+          >
+            {ready && tomas.length > 0 ? 'Empezar' : 'Preparando…'}
+          </button>
+        </section>
+      )}
+
+      {step === 'capture' && tomas[index] && (
+        <section className="mvp__step">
+          <div className="mvp__bar">
+            <span style={{ width: `${Math.round((index / tomas.length) * 100)}%` }} />
+          </div>
+          <p className="mvp__count">
+            Toma {index + 1} de {tomas.length}
+          </p>
+          <h1 className="mvp__toma">{tomas[index].label}</h1>
+          <p className="mvp__detail">{tomas[index].detail}</p>
+
+          <button
+            className="btn btn--primary mvp__big"
+            onClick={() => cameraRef.current?.click()}
+            disabled={busy}
+          >
             Tomar foto
           </button>
-          <button className="btn btn--secondary mvp__big" onClick={() => galleryRef.current?.click()}>
+          <button
+            className="btn btn--secondary mvp__big"
+            onClick={() => galleryRef.current?.click()}
+            disabled={busy}
+          >
             Subir de la galería
           </button>
-          <p className="mvp__hint">
-            Las fotos se mandan al modelo y se evalúan al momento. No se guardan en ningún lado.
-          </p>
+          <button className="mvp__skip" onClick={() => goNext(index + 1)} disabled={busy}>
+            No la puedo tomar
+          </button>
+
+          {shots.length > 0 && (
+            <p className="mvp__detail mvp__detail--muted">Llevas {shots.length} fotos.</p>
+          )}
+          {error && <p className="mvp__error">{error}</p>}
         </section>
       )}
 
-      {photos.length > 0 && (
-        <section className="mvp__capture">
-          <div className="mvp__shots">
-            {photos.map((photo, index) => (
-              <figure key={photo.previewUrl} className="mvp__shot">
-                <img src={photo.previewUrl} alt={`Foto ${index + 1} de la visita`} />
-                <button
-                  className="mvp__shot-remove"
-                  onClick={() => removePhoto(index)}
-                  disabled={status === 'analyzing'}
-                  aria-label={`Quitar la foto ${index + 1}`}
-                >
-                  ×
-                </button>
-              </figure>
-            ))}
+      {step === 'review' && (
+        <section className="mvp__step">
+          <div className="mvp__bar">
+            <span style={{ width: `${progress}%` }} />
           </div>
-
-          {visitEnabled && tomas.length > 0 && (
-            <div className="mvp__tomas">
-              {photos.map((photo, index) => {
-                const chosen = tomas.find((toma) => toma.id === photo.toma);
-                return (
-                  <label key={photo.previewUrl} className="mvp__toma-row">
-                    <span className="mvp__toma-label">Foto {index + 1}</span>
-                    <select
-                      value={photo.toma}
-                      onChange={(event) => setPhotoToma(index, event.target.value)}
-                      disabled={status === 'analyzing'}
-                      aria-label={`Toma del recorrido de la foto ${index + 1}`}
-                    >
-                      <option value="">¿Qué toma es?</option>
-                      {tomas.map((toma, position) => (
-                        <option key={toma.id} value={toma.id}>
-                          {position + 1}. {toma.label}
-                        </option>
-                      ))}
-                    </select>
-                    {chosen && <small className="mvp__toma-detail">{chosen.detail}</small>}
-                    {chosen && chosen.criteria.length > 0 && (
-                      <ul className="mvp__toma-criteria">
-                        {chosen.criteria.map((name) => {
-                          const verdict = criterionStatusByName.get(name);
-                          return (
-                            <li key={name} className={`mvp__toma-criterion mvp__toma-criterion--${verdict ?? 'pending'}`}>
-                              <span aria-hidden="true">{verdict ? STATUS_MARK[verdict] : '·'}</span> {name}
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    )}
-                  </label>
-                );
-              })}
-            </div>
-          )}
-
-          {visitEnabled && photos.length < limit && (
-            <div className="mvp__actions">
-              <button
-                className="btn btn--secondary mvp__grow"
-                onClick={() => cameraRef.current?.click()}
-                disabled={status === 'analyzing'}
-              >
-                Tomar otra
-              </button>
-              <button
-                className="btn btn--secondary mvp__grow"
-                onClick={() => galleryRef.current?.click()}
-                disabled={status === 'analyzing'}
-              >
-                De la galería
-              </button>
-            </div>
-          )}
-
-          {tomas.length === 0 && (
-            <label className="mvp__field">
-              <span>Tipo de foto (opcional)</span>
-              <select value={photoType} onChange={(event) => setPhotoType(event.target.value)}>
-                {MVP_PHOTO_TYPES.map((type) => (
-                  <option key={type.value} value={type.value}>
-                    {type.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          {visitEnabled && tomas.length > 0 && (
-            <p className="mvp__hint">
-              {missingToma
-                ? 'Falta elegir la toma en alguna foto. Cada criterio se juzga solo con la foto de su toma.'
-                : 'Elige en cada foto la toma del recorrido a la que corresponde. Cada criterio se juzga solo con su toma; si falta una toma, el resultado dice cuál.'}
-            </p>
-          )}
-
-          <div className="mvp__actions">
-            <button
-              className="btn btn--primary mvp__grow"
-              onClick={() => void analyze()}
-              disabled={status === 'analyzing'}
-            >
-              {status === 'analyzing'
-                ? `Evaluando… ${elapsed}s`
-                : visitEnabled && photos.length > 1
-                  ? `Evaluar visita (${photos.length} fotos)`
-                  : 'Evaluar foto'}
-            </button>
-            {!visitEnabled && (
-              <button
-                className="btn btn--secondary"
-                onClick={clearAll}
-                disabled={status === 'analyzing'}
-              >
-                Otra foto
-              </button>
-            )}
-          </div>
-        </section>
-      )}
-
-      {status === 'analyzing' && (
-        <section className="mvp__loading">
-          <span className="spinner" />
-          <p>
-            {photos.length > 1
-              ? `El modelo está revisando ${photos.length} fotos, una por una. Suele tardar entre 10 y 40 segundos.`
-              : 'El modelo está revisando la foto. Suele tardar entre 5 y 15 segundos.'}
-          </p>
-          <p className="mvp__loading-hint">
-            No cierres esta página ni cambies de app hasta que salga el resultado.
-          </p>
-        </section>
-      )}
-
-      {notice && <p className="mvp__notice">{notice}</p>}
-      {error && <p className="mvp__error">{error}</p>}
-
-      {result && (
-        <section className="mvp__result">
-          <div className="mvp__score-row">
-            <div className="mvp__score">
-              <span className="mvp__score-value">{scoreLabel}</span>
-              <span className="mvp__score-max">/100</span>
-            </div>
-            <span className={`badge ${badgeClass(result.outcome)}`}>
-              {OUTCOME_LABEL[result.outcome] ?? result.outcome}
-            </span>
-          </div>
-
-          {!showScore && (
-            <p className="mvp__no-score">
-              Sin puntaje: la foto no alcanza para calificar. Repite la toma con el punto de venta a
-              la vista.
-            </p>
-          )}
-
-          {result.summary && <p className="mvp__summary">{result.summary}</p>}
-
-          {result.retakeRequired && (
-            <div className="mvp__retake">
-              <strong>Conviene repetir la foto.</strong>
-              <ul>
-                {result.retakeReasons
-                  .filter((reason) => !reason.startsWith('Faltan '))
-                  .map((reason) => (
-                    <li key={reason}>{reason}</li>
-                  ))}
-              </ul>
-            </div>
-          )}
-
-          {result.retakeReasons.some((reason) => reason.startsWith('Faltan ')) && (
-            <div className="mvp__retake">
-              <strong>Faltan tomas del recorrido.</strong>
-              <ul>
-                {result.retakeReasons
-                  .filter((reason) => reason.startsWith('Faltan '))
-                  .map((reason) => (
-                    <li key={reason}>{reason}</li>
-                  ))}
-              </ul>
-            </div>
-          )}
-
-          <p className="mvp__counts">
-            {counts.total} criterios en juego de los {TOTAL_CRITERIOS} del catálogo · {counts.pass}{' '}
-            cumplen · {counts.fail} no cumplen · {counts.hidden} no se ven
-          </p>
-
-          {(response?.photos ?? 0) > 1 && (
-            <p className="mvp__counts">
-              Visita de {response?.photos} fotos, un solo resultado
-              {(response?.recovered?.criteria ?? 0) > 0
-                ? ` · ${response?.recovered?.criteria} criterios que una foto no veía los resolvió otra`
-                : ''}
-              .
-            </p>
-          )}
-
-          {result.areas.map((area) => (
-            <section key={area.areaId} className="mvp__area">
-              <header className="mvp__area-head">
-                <h2 className="mvp__area-name">{area.areaName}</h2>
-                <span className={`badge ${badgeClass(area.status)}`}>
-                  {area.status === 'inconclusive'
-                    ? 'Sin veredicto'
-                    : area.score === null
-                      ? 'Sin evidencia'
-                      : `${Math.round(area.score)}/100`}
-                </span>
-              </header>
-              <ul className="mvp__criteria">
-                {area.criteria.map((criterion) => (
-                  <li
-                    key={criterion.criterionId}
-                    className={`mvp__criterion mvp__criterion--${criterion.status}`}
+          <h1 className="mvp__title">
+            Llevas {shots.length} de {tomas.length} fotos
+          </h1>
+          <button
+            className="btn btn--primary mvp__big"
+            onClick={() => void evaluate()}
+            disabled={shots.length === 0}
+          >
+            Evaluar
+          </button>
+          <ul className="mvp__list">
+            {tomas.map((toma, position) => {
+              const taken = shots.some((shot) => shot.toma === toma.id);
+              return (
+                <li key={toma.id}>
+                  <button
+                    onClick={() => {
+                      setIndex(position);
+                      setStep('capture');
+                    }}
                   >
-                    <div className="mvp__criterion-head">
-                      <span className="mvp__criterion-mark">{STATUS_MARK[criterion.status]}</span>
-                      <span className="mvp__criterion-name">{criterion.criterionName}</span>
-                      <span className="mvp__criterion-status">{STATUS_LABEL[criterion.status]}</span>
-                    </div>
-                    {criterion.status === 'fail' && (
-                      <p className="mvp__criterion-note">
-                        {criterion.failureReason || 'No se ve cumplido en la foto.'}
-                      </p>
-                    )}
-                    {criterion.status === 'not_visible' && (
-                      <p className="mvp__criterion-note mvp__criterion-note--muted">
-                        {criterion.observation || 'La foto no permite verlo.'}
-                      </p>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ))}
+                    <span className={taken ? 'mvp__check' : 'mvp__dash'}>{taken ? '✓' : '—'}</span>
+                    <span>
+                      {position + 1}. {toma.label}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          {error && <p className="mvp__error">{error}</p>}
+        </section>
+      )}
 
-          {showInternals && (
-            <p className="mvp__meta">
-              {response?.meta.model} · {((response?.meta.processing_time_ms ?? 0) / 1000).toFixed(1)} s
-              · cobertura {Math.round(result.rubricCoverage ?? result.coverage)}%
-            </p>
-          )}
-          <p className="mvp__disclaimer">
-            Resultado generado por un modelo de visión. Es una prueba: no sustituye la revisión de
-            la visita.
+      {step === 'analyzing' && (
+        <section className="mvp__step">
+          <h1 className="mvp__title">Revisando {shots.length} fotos</h1>
+          <div className="mvp__bar mvp__bar--busy">
+            <span />
+          </div>
+          <p className="mvp__detail">
+            {elapsed} s. No cierres esta página hasta que salga el resultado.
           </p>
-          <button className="btn btn--primary mvp__big" onClick={clearAll}>
-            {visitEnabled ? 'Probar con otra visita' : 'Probar con otra foto'}
+        </section>
+      )}
+
+      {step === 'result' && result && (
+        <section className="mvp__result">
+          <h1 className="mvp__title">Resultado de la visita</h1>
+
+          <h2 className="mvp__section">Esto hay que corregir</h2>
+          {findings.length === 0 ? (
+            <p className="mvp__none">Con las fotos que llegaron, no hay nada que corregir.</p>
+          ) : (
+            <ul className="mvp__findings">
+              {findings.map((finding) => (
+                <li key={finding.criterionId}>
+                  <img src={photoFor(finding.criterionId)} alt="" />
+                  <div>
+                    <strong>{finding.criterionName}</strong>
+                    <p>{finding.reason || 'No se vio cumplido en la foto.'}</p>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          <h2 className="mvp__section">Esto está bien</h2>
+          {good.length === 0 ? (
+            <p className="mvp__none">Ningún criterio quedó cumplido con estas fotos.</p>
+          ) : (
+            <ul className="mvp__good">
+              {good.map((item) => (
+                <li key={item.criterionId}>{item.criterionName}</li>
+              ))}
+            </ul>
+          )}
+
+          <h2 className="mvp__section">Falta fotografiar</h2>
+          {missedTomas.length === 0 && unseen.length === 0 ? (
+            <p className="mvp__none">No faltó ninguna toma.</p>
+          ) : (
+            <>
+              {missedTomas.length > 0 && (
+                <ul className="mvp__missing">
+                  {missedTomas.map((toma) => (
+                    <li key={toma.id}>
+                      <strong>{toma.label}</strong>
+                      <span>{toma.criteria.join(' · ')}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {unseen.length > 0 && (
+                <p className="mvp__detail">
+                  En las fotos que llegaron no se alcanzó a ver: {unseen.map((item) => item.criterionName).join(' · ')}.
+                </p>
+              )}
+            </>
+          )}
+
+          <button className="btn btn--primary mvp__big" onClick={restart}>
+            Hacer otra visita
           </button>
         </section>
       )}
@@ -743,7 +598,6 @@ export default function MvpPage() {
       <style jsx>{`
         .mvp {
           --azul: #005c96;
-          --azul-oscuro: #00456f;
           --rojo: #e32323;
           --tinta: #14202b;
           --gris: #5d6b78;
@@ -751,382 +605,238 @@ export default function MvpPage() {
           --fondo: #f2f5f8;
           min-height: 100vh;
           background: var(--fondo);
-          padding: 0 0 3rem;
-          font-family: var(--font);
+          padding: 0 0 2.5rem;
           color: var(--tinta);
+          font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
         }
-        .mvp__topbar {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          gap: 0.75rem;
+        .mvp__top {
           background: var(--azul);
-          padding: 0.7rem 1rem;
-          position: sticky;
-          top: 0;
-          z-index: 5;
-          box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+          padding: 0.75rem 1rem;
         }
         .mvp__logo {
-          height: 26px;
-          width: auto;
-          background: #fff;
-          padding: 3px 6px;
-          border-radius: 4px;
+          height: 34px;
+          display: block;
         }
-        .mvp__topbar-tag {
-          color: #fff;
-          font-size: 0.65rem;
-          font-weight: 700;
-          letter-spacing: 0.08em;
-          text-transform: uppercase;
-          opacity: 0.9;
-        }
-        .mvp__header {
-          padding: 1.25rem 1rem 0.25rem;
-        }
-        .mvp__title {
-          font-size: 1.45rem;
-          font-weight: 800;
-          line-height: 1.2;
-          color: var(--azul);
-        }
-        .mvp__lead {
-          font-size: 0.9rem;
-          color: var(--gris);
-          margin-top: 0.45rem;
-        }
-        .mvp__capture,
-        .mvp__result,
-        .mvp__loading {
+        .mvp__intro,
+        .mvp__step,
+        .mvp__result {
           margin: 1rem;
           background: #fff;
           border-radius: 14px;
           box-shadow: 0 1px 3px rgba(16, 42, 67, 0.12);
-          padding: 1rem;
+          padding: 1.1rem;
         }
-        .mvp__capture {
-          display: flex;
-          flex-direction: column;
-          gap: 0.75rem;
+        .mvp__title {
+          font-size: 1.5rem;
+          line-height: 1.2;
+          margin: 0 0 0.6rem;
         }
-        .mvp__result {
-          display: flex;
-          flex-direction: column;
-          gap: 0.9rem;
-          scroll-margin-top: 4.5rem;
-        }
-        .mvp__big {
-          width: 100%;
-          padding: 1.05rem;
+        .mvp__lead {
+          margin: 0 0 1.2rem;
           font-size: 1rem;
-          border-radius: 10px;
-          background: var(--rojo);
-          border-color: var(--rojo);
-          color: #fff;
-          font-weight: 800;
-          letter-spacing: 0.04em;
-        }
-        .mvp__big.btn--secondary {
-          background: #fff;
-          border-color: var(--azul);
-          color: var(--azul);
-        }
-        .mvp__hint {
-          font-size: 0.75rem;
+          line-height: 1.45;
           color: var(--gris);
-          text-align: center;
         }
-        .mvp__shots {
-          display: grid;
-          grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
-          gap: 0.5rem;
-        }
-        .mvp__shot {
-          position: relative;
-          margin: 0;
-          aspect-ratio: 1 / 1;
-          border-radius: 10px;
-          overflow: hidden;
-          border: 1px solid var(--linea);
-          background: var(--fondo);
-        }
-        .mvp__shot img {
-          width: 100%;
-          height: 100%;
-          object-fit: cover;
-          display: block;
-        }
-        .mvp__tomas {
-          display: flex;
-          flex-direction: column;
-          gap: 0.6rem;
-          margin-top: 0.6rem;
-        }
-        .mvp__toma-row {
-          display: flex;
-          flex-direction: column;
-          gap: 0.2rem;
-        }
-        .mvp__toma-label {
-          font-size: 0.75rem;
-          font-weight: 700;
-          color: var(--azul);
-        }
-        .mvp__toma-row select {
-          width: 100%;
+        .mvp__count {
+          margin: 0.8rem 0 0.2rem;
           font-size: 0.85rem;
-          padding: 0.45rem;
-        }
-        .mvp__toma-criteria {
-          margin: 0.15rem 0 0 1rem;
-          padding: 0;
-          list-style: none;
-          font-size: 0.7rem;
-          color: var(--gris);
-        }
-        .mvp__toma-criterion--pass {
-          color: #15803d;
-        }
-        .mvp__toma-criterion--fail {
-          color: var(--rojo);
-        }
-        .mvp__toma-detail {
-          font-size: 0.72rem;
-          line-height: 1.3;
-          color: var(--gris);
-        }
-        .mvp__shot-remove {
-          position: absolute;
-          top: 2px;
-          right: 2px;
-          width: 24px;
-          height: 24px;
-          border-radius: 999px;
-          border: none;
-          background: rgba(20, 32, 43, 0.72);
-          color: #fff;
-          font-size: 1rem;
-          line-height: 1;
-          font-weight: 700;
-          cursor: pointer;
-        }
-        .mvp__shot-remove:disabled {
-          opacity: 0.4;
-          cursor: not-allowed;
-        }
-        .mvp__notice {
-          margin: 1rem;
-          padding: 0.8rem 1rem;
-          background: #fff8e6;
-          border-left: 4px solid #eab308;
-          border-radius: 8px;
-          font-size: 0.8rem;
-          font-weight: 600;
-          color: #7a5600;
-        }
-        .mvp__field {
-          display: flex;
-          flex-direction: column;
-          gap: 0.35rem;
-          font-size: 0.7rem;
-          font-weight: 700;
+          letter-spacing: 0.04em;
           text-transform: uppercase;
-          letter-spacing: 0.05em;
           color: var(--gris);
         }
-        .mvp__field select {
-          font-family: var(--font);
+        .mvp__toma {
+          font-size: 1.5rem;
+          line-height: 1.2;
+          margin: 0 0 0.5rem;
+        }
+        .mvp__detail {
+          margin: 0 0 1.1rem;
+          font-size: 1rem;
+          line-height: 1.45;
+          color: var(--gris);
+        }
+        .mvp__detail--muted {
+          margin: 1rem 0 0;
+          font-size: 0.85rem;
+        }
+        .mvp__bar {
+          height: 6px;
+          border-radius: 999px;
+          background: #e6ecf1;
+          overflow: hidden;
+        }
+        .mvp__bar span {
+          display: block;
+          height: 100%;
+          background: var(--azul);
+          transition: width 0.25s ease;
+        }
+        .mvp__bar--busy span {
+          width: 40%;
+          animation: mvp-slide 1.1s ease-in-out infinite;
+        }
+        @keyframes mvp-slide {
+          0% {
+            transform: translateX(-40%);
+          }
+          100% {
+            transform: translateX(260%);
+          }
+        }
+        .mvp__skip {
+          display: block;
+          width: 100%;
+          margin-top: 0.9rem;
+          padding: 0.9rem;
+          background: none;
+          border: 0;
+          color: var(--gris);
           font-size: 0.95rem;
-          padding: 0.7rem;
-          border: 1px solid var(--linea);
-          border-radius: 8px;
-          background: #fff;
+          text-decoration: underline;
+        }
+        .mvp__list,
+        .mvp__findings,
+        .mvp__good,
+        .mvp__missing {
+          list-style: none;
+          margin: 1rem 0 0;
+          padding: 0;
+        }
+        .mvp__list li + li {
+          border-top: 1px solid var(--linea);
+        }
+        .mvp__list button {
+          display: flex;
+          gap: 0.6rem;
+          align-items: baseline;
+          width: 100%;
+          padding: 0.75rem 0;
+          background: none;
+          border: 0;
+          text-align: left;
+          font-size: 0.95rem;
           color: var(--tinta);
         }
-        .mvp__actions {
-          display: flex;
-          gap: 0.5rem;
+        .mvp__check {
+          color: #1a7f37;
         }
-        .mvp__grow {
-          flex: 1;
+        .mvp__dash {
+          color: var(--gris);
         }
-        .mvp__loading {
+        .mvp__section {
+          margin: 1.6rem 0 0.6rem;
+          font-size: 1.1rem;
+        }
+        .mvp__findings li {
           display: flex;
-          align-items: center;
-          gap: 0.75rem;
+          gap: 0.8rem;
+          padding: 0.8rem 0;
+          border-top: 1px solid var(--linea);
+        }
+        .mvp__findings img {
+          width: 84px;
+          height: 84px;
+          object-fit: cover;
+          border-radius: 8px;
+          flex: 0 0 auto;
+          background: #e6ecf1;
+        }
+        .mvp__findings strong {
+          display: block;
+          font-size: 0.98rem;
+          line-height: 1.3;
+          margin-bottom: 0.25rem;
+        }
+        .mvp__findings p {
+          margin: 0;
+          font-size: 0.9rem;
+          line-height: 1.4;
+          color: var(--gris);
+        }
+        .mvp__good li {
+          padding: 0.5rem 0;
+          border-top: 1px solid var(--linea);
+          font-size: 0.95rem;
+        }
+        .mvp__missing li {
+          padding: 0.6rem 0;
+          border-top: 1px solid var(--linea);
+        }
+        .mvp__missing strong {
+          display: block;
+          font-size: 0.95rem;
+        }
+        .mvp__missing span {
           font-size: 0.85rem;
           color: var(--gris);
         }
-        .mvp__loading-hint {
-          font-size: 0.75rem;
+        .mvp__none {
+          margin: 0;
+          font-size: 0.95rem;
           color: var(--gris);
         }
         .mvp__error {
-          margin: 1rem;
-          padding: 0.8rem 1rem;
-          background: #fdecec;
-          border-left: 4px solid var(--rojo);
-          border-radius: 8px;
-          font-size: 0.85rem;
-          font-weight: 600;
-          color: #a11414;
-        }
-        .mvp :global(.badge) {
-          border-radius: 999px;
-          border-width: 1px;
-          font-size: 0.62rem;
-          padding: 0.22rem 0.6rem;
-          white-space: nowrap;
-        }
-        .mvp :global(.badge--green) {
-          background: #e8f7ee;
-          color: #12703a;
-          border-color: #12703a;
-        }
-        .mvp :global(.badge--red) {
-          background: #fdecec;
-          color: #a11414;
-          border-color: #a11414;
-        }
-        .mvp :global(.badge--yellow) {
-          background: #fff8e6;
-          color: #8a6100;
-          border-color: #8a6100;
-        }
-        .mvp__score-row {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          gap: 0.5rem;
-          padding: 0.5rem 0 0.35rem;
-          /* La barra de arriba es fija: el puntaje se pega debajo de ella en vez
-             de pasar por detrás, así el número nunca queda tapado. */
-          position: sticky;
-          top: 3rem;
-          z-index: 4;
-          background: #fff;
-        }
-        .mvp__score {
-          display: flex;
-          align-items: baseline;
-          gap: 0.25rem;
-        }
-        .mvp__score-value {
-          font-size: 3rem;
-          font-weight: 800;
-          line-height: 1.1;
-          color: var(--azul);
-        }
-        .mvp__score-max {
-          font-size: 0.9rem;
-          color: var(--gris);
-        }
-        .mvp__no-score {
-          font-size: 0.85rem;
-          font-weight: 700;
-          color: var(--rojo);
-        }
-        .mvp__summary {
-          font-size: 0.9rem;
-        }
-        .mvp__retake {
-          background: #fff8e6;
-          border-left: 4px solid #eab308;
-          border-radius: 8px;
+          margin: 1rem 0 0;
           padding: 0.75rem;
-          font-size: 0.8rem;
-        }
-        .mvp__retake ul {
-          margin: 0.35rem 0 0 1.1rem;
-        }
-        .mvp__counts {
-          font-size: 0.8rem;
-          color: var(--gris);
-        }
-        .mvp__area {
-          display: flex;
-          flex-direction: column;
-          gap: 0.4rem;
-          padding-top: 0.7rem;
-          border-top: 1px solid var(--linea);
-        }
-        .mvp__area-head {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          gap: 0.5rem;
-        }
-        .mvp__area-name {
-          font-size: 0.95rem;
-          font-weight: 800;
-          color: var(--azul);
-        }
-        .mvp__criteria {
-          list-style: none;
-          display: flex;
-          flex-direction: column;
-          gap: 0.4rem;
-        }
-        .mvp__criterion {
-          border: 1px solid var(--linea);
-          border-left-width: 4px;
           border-radius: 8px;
-          padding: 0.6rem 0.7rem;
-          background: #fbfcfd;
+          background: #fdecea;
+          color: #8a1c12;
+          font-size: 0.9rem;
+          line-height: 1.4;
         }
-        .mvp__criterion--pass {
-          border-left-color: #16a34a;
+        .mvp__big {
+          display: block;
+          width: 100%;
+          min-height: 58px;
+          margin-top: 0.7rem;
+          border-radius: 12px;
+          font-size: 1.05rem;
+          font-weight: 600;
         }
-        .mvp__criterion--fail {
-          border-left-color: var(--rojo);
+        .btn {
+          border: 0;
+          cursor: pointer;
+          font-family: inherit;
         }
-        .mvp__criterion--not_visible {
-          border-left-color: #eab308;
+        .btn--primary {
+          background: var(--rojo);
+          color: #fff;
         }
-        .mvp__criterion-head {
-          display: flex;
-          align-items: center;
-          gap: 0.5rem;
+        .btn--secondary {
+          background: #fff;
+          color: var(--azul);
+          border: 2px solid var(--azul);
         }
-        .mvp__criterion-mark {
-          font-weight: 900;
-        }
-        .mvp__criterion-name {
-          font-weight: 700;
-          font-size: 0.85rem;
-          flex: 1;
-        }
-        .mvp__criterion-status {
-          font-size: 0.65rem;
-          font-weight: 700;
-          text-transform: uppercase;
-          letter-spacing: 0.05em;
-          color: var(--gris);
-        }
-        .mvp__criterion-note {
-          font-size: 0.8rem;
-          margin-top: 0.3rem;
-        }
-        .mvp__criterion-note--muted {
-          color: var(--gris);
-        }
-        .mvp__meta {
-          font-family: var(--mono);
-          font-size: 0.7rem;
-          color: var(--gris);
-        }
-        .mvp__disclaimer {
-          font-size: 0.7rem;
-          color: var(--gris);
+        .btn:disabled {
+          opacity: 0.6;
+          cursor: default;
         }
       `}</style>
     </main>
   );
 }
 
-function badgeClass(outcome: string): string {
-  if (outcome === 'passed') return 'badge--green';
-  if (outcome === 'failed') return 'badge--red';
-  return 'badge--yellow';
+interface Toma {
+  id: string;
+  label: string;
+  detail: string;
+  criteria: string[];
 }
+
+interface Shot {
+  file: File;
+  base64: string;
+  mimeType: string;
+  previewUrl: string;
+  toma: string;
+  tomaLabel: string;
+}
+
+type VisitResponse = AnalyzeResponse & {
+  photo_detail?: {
+    photos: { index: number; name: string; toma: string | null }[];
+    verdicts: { areaId: string; criterionId: string; status: CriterionStatus; photoIndex: number | null }[];
+  };
+};
+
+type Step = 'intro' | 'capture' | 'review' | 'analyzing' | 'result';

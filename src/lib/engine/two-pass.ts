@@ -73,6 +73,8 @@ export interface TwoPassResult {
   costUsd: number;
   decisionModel: string;
   describeModel: string;
+  /** `true` cuando la foto se juzgó con el motor de una pasada por una falla del de dos. */
+  fallback?: boolean;
 }
 
 // ─── Catalog text (shared input) ───

@@ -15,7 +15,7 @@
  * modelo, ni los pesos, ni el umbral de cobertura.
  */
 
-import { calculateGlobalScore, scoreArea } from '@/lib/engine/analyzer';
+import { calculateGlobalScore, runSinglePass, scoreArea } from '@/lib/engine/analyzer';
 import { runTwoPass, type TwoPassResult } from '@/lib/engine/two-pass';
 import { selectAreasForPhotoType } from '@/lib/engine/photo-type';
 import type {
@@ -39,11 +39,26 @@ export interface VisitAnalysis {
   rawResponse: RawLLMResponse;
   /** Puntaje calculado una sola vez sobre lo agregado. */
   result: EngineV3Result;
-  /** Cuántos criterios dejó de ver la agregación, por área. */
+  /**
+   * Criterios que una foto no alcanzó a ver y otra sí: lo que aportó mandar
+   * varias tomas. Se cuenta una vez por criterio, no una vez por foto.
+   */
   recovered: { criteria: number; byArea: Record<string, number> };
+  /** Fotos que se juzgaron con el motor de una pasada porque el de dos falló. */
+  fallbackPhotos: number;
   tokens: { input: number; output: number; total: number };
   costUsd: number;
   processingTimeMs: number;
+}
+
+export interface VisitOptions {
+  /** Llave de OpenRouter: es la que usan las dos pasadas. */
+  openrouterApiKey: string;
+  /** Llave de Gemini: solo se usa si las dos pasadas fallan en una foto. */
+  geminiApiKey?: string;
+  decisionModel?: string;
+  describeModel?: string;
+  timeoutMs?: number;
 }
 
 const STATUS_TO_VALUE: Record<CriterionStatus, boolean | null> = {
@@ -108,23 +123,64 @@ export function aggregateRawResponses(responses: RawLLMResponse[]): RawLLMRespon
   };
 }
 
+/**
+ * Juzga una foto con las dos pasadas y, si el modelo de decisión falla, con el
+ * motor de una pasada. Una visita con cuatro fotos buenas no se pierde porque
+ * la quinta no pudo juzgarse.
+ */
+async function judgePhoto(
+  photo: VisitPhoto,
+  config: ClientConfig,
+  options: VisitOptions,
+): Promise<TwoPassResult> {
+  try {
+    return await runTwoPass(photo.imageBase64, photo.mimeType, config, {
+      apiKey: options.openrouterApiKey,
+      decisionModel: options.decisionModel,
+      describeModel: options.describeModel,
+      photoType: photo.photoType ?? null,
+      timeoutMs: options.timeoutMs,
+    });
+  } catch (error) {
+    if (!options.geminiApiKey) throw error;
+    console.error(
+      'Two-pass visit photo failed, falling back to single pass:',
+      error instanceof Error ? error.message : String(error),
+    );
+    const single = await runSinglePass(
+      photo.imageBase64,
+      photo.mimeType,
+      config,
+      options.geminiApiKey,
+      {
+        photoType: photo.photoType ?? undefined,
+        // 64 criterios en un pase: sin este tope el JSON se corta a media respuesta.
+        maxOutputTokens: 16384,
+        timeoutMs: options.timeoutMs,
+      },
+    );
+    return {
+      rawResponse: single.rawResponse,
+      model: single.model,
+      tokens: single.tokens,
+      processingTimeMs: single.processing_time_ms,
+      costUsd: 0,
+      decisionModel: 'single-pass',
+      describeModel: single.model,
+      fallback: true,
+    };
+  }
+}
+
 export async function analyzeVisit(
   photos: VisitPhoto[],
   config: ClientConfig,
-  options: { apiKey: string; decisionModel?: string; describeModel?: string; timeoutMs?: number },
+  options: VisitOptions,
 ): Promise<VisitAnalysis> {
   const startedAt = Date.now();
   const results: TwoPassResult[] = [];
   for (const photo of photos) {
-    results.push(
-      await runTwoPass(photo.imageBase64, photo.mimeType, config, {
-        apiKey: options.apiKey,
-        decisionModel: options.decisionModel,
-        describeModel: options.describeModel,
-        photoType: photo.photoType ?? null,
-        timeoutMs: options.timeoutMs,
-      }),
-    );
+    results.push(await judgePhoto(photo, config, options));
   }
 
   const rawResponse = aggregateRawResponses(results.map((r) => r.rawResponse));
@@ -147,8 +203,11 @@ export async function analyzeVisit(
   const { globalScore, passed, outcome, coverage, retakeRequired, retakeReasons } =
     calculateGlobalScore(areaResults, config);
 
+  // Un criterio cuenta como recuperado cuando al menos una foto no lo veía y
+  // la visita sí lo resolvió. Se cuenta una vez por criterio: antes se sumaba
+  // una vez por cada foto que no lo veía, y el número salía inflado.
+  const recoveredKeys = new Set<string>();
   const byArea: Record<string, number> = {};
-  let recovered = 0;
   for (const response of results) {
     for (const area of response.rawResponse.areas) {
       for (const criterion of area.criteria) {
@@ -156,10 +215,11 @@ export async function analyzeVisit(
         const aggregated = rawResponse.areas
           .find((a) => a.areaId === area.areaId)
           ?.criteria.find((c) => c.criterionId === criterion.criterionId);
-        if (aggregated && (aggregated.status ?? 'not_visible') !== 'not_visible') {
-          recovered += 1;
-          byArea[area.areaId] = (byArea[area.areaId] ?? 0) + 1;
-        }
+        if (!aggregated || (aggregated.status ?? 'not_visible') === 'not_visible') continue;
+        const key = `${area.areaId}:${criterion.criterionId}`;
+        if (recoveredKeys.has(key)) continue;
+        recoveredKeys.add(key);
+        byArea[area.areaId] = (byArea[area.areaId] ?? 0) + 1;
       }
     }
   }
@@ -185,7 +245,8 @@ export async function analyzeVisit(
     photos: results,
     rawResponse,
     result,
-    recovered: { criteria: recovered, byArea },
+    recovered: { criteria: recoveredKeys.size, byArea },
+    fallbackPhotos: results.filter((r) => r.fallback).length,
     tokens: {
       input: results.reduce((s, r) => s + r.tokens.input, 0),
       output: results.reduce((s, r) => s + r.tokens.output, 0),

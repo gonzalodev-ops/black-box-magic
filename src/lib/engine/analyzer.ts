@@ -501,7 +501,7 @@ export function resolveEngineMode(env: NodeJS.ProcessEnv = process.env): EngineM
   return env.OPENROUTER_API_KEY ? 'two-pass' : 'single';
 }
 
-interface PassResult {
+export interface PassResult {
   rawResponse: RawLLMResponse;
   model: string;
   tokens: { input: number; output: number; total: number };
@@ -509,7 +509,7 @@ interface PassResult {
 }
 
 /** Today's path: one Gemini call that both decides and writes. */
-async function runSinglePass(
+export async function runSinglePass(
   imageBase64: string,
   mimeType: string,
   config: ClientConfig,

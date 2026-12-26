@@ -3,12 +3,19 @@
 /**
  * /mvp — Prueba de evaluación de fotos (Multi Llantas)
  *
- * Una sola pantalla, pensada para el celular: se toma o sube una foto del punto
- * de venta, se elige el tipo (opcional) y se muestran los seis criterios con su
+ * Una sola pantalla, pensada para el celular. Se toma o sube una foto del punto
+ * de venta, se elige el tipo (opcional) y se muestran los criterios con su
  * estado y el puntaje. Sin login y sin cuentas.
+ *
+ * Con el motor en dos pasadas encendido en el servidor, la misma pantalla
+ * acepta hasta cinco fotos de la misma visita y muestra un solo resultado: los
+ * veredictos se juntan criterio por criterio, así que una zona que una foto no
+ * alcanza a ver la puede resolver otra. La pantalla lo pregunta a
+ * /api/mvp/capabilities al abrir; si el modo nuevo falla, cae sola al de una
+ * foto, que es el de hoy.
  */
 
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { EngineV3Result, CriterionStatus } from '@/types/engine';
 import { MVP_PHOTO_TYPES } from '@/lib/engine/mvp/multillantas-mvp-config';
 
@@ -17,10 +24,24 @@ const LOGO = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAASwAAABkCAYAAAA8AQ3A
 
 const MAX_EDGE = 1600;
 const JPEG_QUALITY = 0.85;
+/** Con varias fotos en un mismo envío conviene bajarlas un poco: pesan juntas. */
+const VISIT_MAX_EDGE = 1280;
+const VISIT_JPEG_QUALITY = 0.8;
+/** Tope de fotos por visita si el servidor no dice otra cosa. */
+const MAX_PHOTOS = 5;
+/** Presupuesto de base64 para el cuerpo del POST (Vercel corta en 4.5 MB). */
+const PAYLOAD_BUDGET = 3_500_000;
+/** Vercel corta la función a los 120 s; se aborta un poco antes para caer al modo de una foto. */
+const VISIT_TIMEOUT_MS = 110_000;
 
 interface AnalyzeResponse {
   ok: boolean;
-  photo_type: string | null;
+  /** Solo lo devuelve el endpoint de una foto. */
+  photo_type?: string | null;
+  /** Solo lo devuelve el endpoint de visita: fotos que entraron en el resultado. */
+  photos?: number;
+  /** Criterios que una foto no veía y otra sí. */
+  recovered?: { criteria: number; byArea: Record<string, number> };
   result: EngineV3Result;
   meta: {
     engine: string;
@@ -29,8 +50,18 @@ interface AnalyzeResponse {
     processing_time_ms: number;
     config: string;
     config_version: number;
+    fallback_photos?: number;
   };
 }
+
+interface PreparedPhoto {
+  file: File;
+  base64: string;
+  mimeType: string;
+  previewUrl: string;
+}
+
+type SendResult = { payload: AnalyzeResponse } | { error: string };
 
 const STATUS_LABEL: Record<CriterionStatus, string> = {
   pass: 'Cumple',
@@ -50,7 +81,11 @@ const OUTCOME_LABEL: Record<string, string> = {
   inconclusive: 'Repetir foto',
 };
 
-async function fileToResizedBase64(file: File): Promise<{ base64: string; mimeType: string }> {
+async function fileToResizedBase64(
+  file: File,
+  maxEdge: number = MAX_EDGE,
+  quality: number = JPEG_QUALITY,
+): Promise<{ base64: string; mimeType: string }> {
   const dataUrl = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));
@@ -65,7 +100,7 @@ async function fileToResizedBase64(file: File): Promise<{ base64: string; mimeTy
     img.src = dataUrl;
   });
 
-  const scale = Math.min(1, MAX_EDGE / Math.max(image.width, image.height));
+  const scale = Math.min(1, maxEdge / Math.max(image.width, image.height));
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(image.width * scale);
   canvas.height = Math.round(image.height * scale);
@@ -73,76 +108,215 @@ async function fileToResizedBase64(file: File): Promise<{ base64: string; mimeTy
   if (!context) throw new Error('No se pudo preparar la foto');
   context.drawImage(image, 0, 0, canvas.width, canvas.height);
 
-  const resized = canvas.toDataURL('image/jpeg', JPEG_QUALITY);
+  const resized = canvas.toDataURL('image/jpeg', quality);
   return { base64: resized.split(',')[1], mimeType: 'image/jpeg' };
+}
+
+/** Suma de los base64 de una visita, en caracteres. */
+function payloadSize(photos: PreparedPhoto[]): number {
+  return photos.reduce((total, photo) => total + photo.base64.length, 0);
+}
+
+/**
+ * Si la visita no cabe en el cuerpo del POST, se vuelve a comprimir cada foto
+ * desde el archivo original: bajar la calidad se nota menos que perder una foto.
+ */
+async function fitBudget(photos: PreparedPhoto[]): Promise<PreparedPhoto[]> {
+  if (payloadSize(photos) <= PAYLOAD_BUDGET) return photos;
+  const tighter: PreparedPhoto[] = [];
+  for (const photo of photos) {
+    const encoded = await fileToResizedBase64(photo.file, 1024, 0.65);
+    tighter.push({ ...photo, base64: encoded.base64, mimeType: encoded.mimeType });
+  }
+  return tighter;
+}
+
+async function sendSingle(photo: PreparedPhoto, photoType: string): Promise<SendResult> {
+  try {
+    const res = await fetch('/api/mvp/analyze', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ image: photo.base64, mime_type: photo.mimeType, photo_type: photoType }),
+    });
+    const payload = await res.json().catch(() => null);
+    if (!res.ok || !payload?.ok) {
+      return { error: payload?.error || 'No se pudo analizar la foto. Intenta de nuevo.' };
+    }
+    return { payload: payload as AnalyzeResponse };
+  } catch {
+    return { error: 'No hubo conexión con el servidor. Revisa tu red e intenta otra vez.' };
+  }
+}
+
+async function sendVisit(photos: PreparedPhoto[], photoType: string): Promise<SendResult> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), VISIT_TIMEOUT_MS);
+  try {
+    const res = await fetch('/api/mvp/analyze-visit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        photos: photos.map((photo) => ({
+          image: photo.base64,
+          mime_type: photo.mimeType,
+          photo_type: photoType,
+        })),
+      }),
+      signal: controller.signal,
+    });
+    const payload = await res.json().catch(() => null);
+    if (!res.ok || !payload?.ok) {
+      return { error: payload?.error || 'No se pudo analizar la visita. Intenta de nuevo.' };
+    }
+    return { payload: payload as AnalyzeResponse };
+  } catch {
+    return { error: 'No hubo conexión con el servidor. Revisa tu red e intenta otra vez.' };
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 export default function MvpPage() {
   const cameraRef = useRef<HTMLInputElement>(null);
   const galleryRef = useRef<HTMLInputElement>(null);
 
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [base64, setBase64] = useState<string | null>(null);
+  const [photos, setPhotos] = useState<PreparedPhoto[]>([]);
   const [photoType, setPhotoType] = useState('general');
   const [status, setStatus] = useState<'idle' | 'analyzing' | 'done'>('idle');
   const [elapsed, setElapsed] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [response, setResponse] = useState<AnalyzeResponse | null>(null);
+  const [visitEnabled, setVisitEnabled] = useState(false);
+  const [maxPhotos, setMaxPhotos] = useState(1);
 
-  const reset = useCallback(() => {
-    setPreviewUrl(null);
-    setBase64(null);
+  // El modo de visita se pregunta al servidor: es el mismo interruptor que
+  // enciende el motor en dos pasadas. Si la llamada falla, la pantalla se queda
+  // como está hoy, una foto a la vez.
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/mvp/capabilities')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((payload) => {
+        if (cancelled || !payload?.visit) return;
+        setVisitEnabled(true);
+        setMaxPhotos(typeof payload.max_photos === 'number' ? payload.max_photos : MAX_PHOTOS);
+      })
+      .catch(() => {
+        /* se queda en el modo de una foto */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const limit = visitEnabled ? maxPhotos : 1;
+
+  const clearAll = useCallback(() => {
+    setPhotos((current) => {
+      current.forEach((photo) => URL.revokeObjectURL(photo.previewUrl));
+      return [];
+    });
     setResponse(null);
     setError(null);
+    setNotice(null);
     setStatus('idle');
     setElapsed(0);
     if (cameraRef.current) cameraRef.current.value = '';
     if (galleryRef.current) galleryRef.current.value = '';
   }, []);
 
-  const onPick = useCallback(async (files: FileList | null) => {
-    const file = files?.[0];
-    if (!file) return;
-    setError(null);
+  const onPick = useCallback(
+    async (files: FileList | null) => {
+      if (!files || files.length === 0) return;
+      setError(null);
+      setNotice(null);
+      setResponse(null);
+      setStatus('idle');
+      const room = limit - photos.length;
+      if (room <= 0) {
+        setError(`Una visita admite hasta ${limit} fotos. Quita una para agregar otra.`);
+        return;
+      }
+      const picked = Array.from(files).slice(0, room);
+      const prepared: PreparedPhoto[] = [];
+      for (const file of picked) {
+        try {
+          const encoded = await fileToResizedBase64(
+            file,
+            visitEnabled ? VISIT_MAX_EDGE : MAX_EDGE,
+            visitEnabled ? VISIT_JPEG_QUALITY : JPEG_QUALITY,
+          );
+          prepared.push({
+            file,
+            base64: encoded.base64,
+            mimeType: encoded.mimeType,
+            previewUrl: URL.createObjectURL(file),
+          });
+        } catch {
+          setError('No se pudo preparar esa foto. Intenta con otra.');
+        }
+      }
+      if (prepared.length > 0) {
+        setPhotos((current) => [...current, ...prepared].slice(0, limit));
+      }
+      if (cameraRef.current) cameraRef.current.value = '';
+      if (galleryRef.current) galleryRef.current.value = '';
+    },
+    [limit, photos.length, visitEnabled],
+  );
+
+  const removePhoto = useCallback((index: number) => {
+    setPhotos((current) => {
+      const photo = current[index];
+      if (photo) URL.revokeObjectURL(photo.previewUrl);
+      return current.filter((_, position) => position !== index);
+    });
     setResponse(null);
+    setError(null);
+    setNotice(null);
     setStatus('idle');
-    try {
-      const prepared = await fileToResizedBase64(file);
-      setBase64(prepared.base64);
-      setPreviewUrl(URL.createObjectURL(file));
-    } catch {
-      setError('No se pudo preparar esa foto. Intenta con otra.');
-    }
   }, []);
 
   const analyze = useCallback(async () => {
-    if (!base64) return;
+    if (photos.length === 0) return;
     setStatus('analyzing');
     setError(null);
+    setNotice(null);
     setResponse(null);
     const startedAt = Date.now();
     const timer = setInterval(() => setElapsed(Math.round((Date.now() - startedAt) / 1000)), 500);
     try {
-      const res = await fetch('/api/mvp/analyze', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ image: base64, mime_type: 'image/jpeg', photo_type: photoType }),
-      });
-      const payload = await res.json();
-      if (!res.ok || !payload?.ok) {
-        setError(payload?.error || 'No se pudo analizar la foto. Intenta de nuevo.');
+      let result: SendResult | null = null;
+      if (visitEnabled) {
+        result = await sendVisit(await fitBudget(photos), photoType);
+        if ('error' in result) {
+          // El modo nuevo falló: se cae al de hoy con la primera foto, que es
+          // lo que la página hacía antes de existir la visita.
+          const single = await sendSingle(photos[0], photoType);
+          if (!('error' in single)) {
+            result = single;
+            setNotice(
+              photos.length > 1
+                ? 'No se pudo evaluar la visita completa. Evaluamos la primera foto.'
+                : null,
+            );
+          }
+        }
+      } else {
+        result = await sendSingle(photos[0], photoType);
+      }
+      if (!result || 'error' in result) {
+        setError(result?.error || 'No se pudo analizar la foto. Intenta de nuevo.');
         setStatus('idle');
         return;
       }
-      setResponse(payload as AnalyzeResponse);
+      setResponse(result.payload);
       setStatus('done');
-    } catch {
-      setError('No hubo conexión con el servidor. Revisa tu red e intenta otra vez.');
-      setStatus('idle');
     } finally {
       clearInterval(timer);
     }
-  }, [base64, photoType]);
+  }, [photos, photoType, visitEnabled]);
 
   const result = response?.result;
   const criteria = result?.areas.flatMap((area) => area.criteria) ?? [];
@@ -167,10 +341,13 @@ export default function MvpPage() {
       </div>
 
       <header className="mvp__header">
-        <h1 className="mvp__title">Evalúa una foto del punto de venta</h1>
+        <h1 className="mvp__title">
+          {visitEnabled ? 'Evalúa la visita al punto de venta' : 'Evalúa una foto del punto de venta'}
+        </h1>
         <p className="mvp__lead">
-          Toma o sube una foto. La revisamos contra los 64 criterios del catálogo y te decimos
-          cuáles cumple, cuáles no y cuáles la foto no alcanza a mostrar.
+          {visitEnabled
+            ? `Toma o sube hasta ${maxPhotos} fotos de la misma visita. Las revisamos contra los 64 criterios del catálogo y te damos un solo resultado.`
+            : 'Toma o sube una foto. La revisamos contra los 64 criterios del catálogo y te decimos cuáles cumple, cuáles no y cuáles la foto no alcanza a mostrar.'}
         </p>
       </header>
 
@@ -186,11 +363,12 @@ export default function MvpPage() {
         ref={galleryRef}
         type="file"
         accept="image/*"
+        multiple={visitEnabled}
         hidden
         onChange={(event) => void onPick(event.target.files)}
       />
 
-      {!previewUrl && (
+      {photos.length === 0 && (
         <section className="mvp__capture">
           <button className="btn btn--primary mvp__big" onClick={() => cameraRef.current?.click()}>
             Tomar foto
@@ -199,14 +377,48 @@ export default function MvpPage() {
             Subir de la galería
           </button>
           <p className="mvp__hint">
-            La foto se manda al modelo y se evalúa al momento. No se guarda en ningún lado.
+            Las fotos se mandan al modelo y se evalúan al momento. No se guardan en ningún lado.
           </p>
         </section>
       )}
 
-      {previewUrl && (
+      {photos.length > 0 && (
         <section className="mvp__capture">
-          <img className="mvp__preview" src={previewUrl} alt="Foto del punto de venta" />
+          <div className="mvp__shots">
+            {photos.map((photo, index) => (
+              <figure key={photo.previewUrl} className="mvp__shot">
+                <img src={photo.previewUrl} alt={`Foto ${index + 1} de la visita`} />
+                <button
+                  className="mvp__shot-remove"
+                  onClick={() => removePhoto(index)}
+                  disabled={status === 'analyzing'}
+                  aria-label={`Quitar la foto ${index + 1}`}
+                >
+                  ×
+                </button>
+              </figure>
+            ))}
+          </div>
+
+          {visitEnabled && photos.length < limit && (
+            <div className="mvp__actions">
+              <button
+                className="btn btn--secondary mvp__grow"
+                onClick={() => cameraRef.current?.click()}
+                disabled={status === 'analyzing'}
+              >
+                Tomar otra
+              </button>
+              <button
+                className="btn btn--secondary mvp__grow"
+                onClick={() => galleryRef.current?.click()}
+                disabled={status === 'analyzing'}
+              >
+                De la galería
+              </button>
+            </div>
+          )}
+
           <label className="mvp__field">
             <span>Tipo de foto (opcional)</span>
             <select value={photoType} onChange={(event) => setPhotoType(event.target.value)}>
@@ -217,15 +429,30 @@ export default function MvpPage() {
               ))}
             </select>
           </label>
+          {visitEnabled && photos.length > 1 && (
+            <p className="mvp__hint">
+              Si las fotos son de zonas distintas, déjalo en «No sé / otra»: cada una se juzga
+              contra todo el catálogo y entre todas cubren más criterios.
+            </p>
+          )}
+
           <div className="mvp__actions">
             <button
               className="btn btn--primary mvp__grow"
               onClick={() => void analyze()}
               disabled={status === 'analyzing'}
             >
-              {status === 'analyzing' ? `Evaluando… ${elapsed}s` : 'Evaluar foto'}
+              {status === 'analyzing'
+                ? `Evaluando… ${elapsed}s`
+                : visitEnabled && photos.length > 1
+                  ? `Evaluar visita (${photos.length} fotos)`
+                  : 'Evaluar foto'}
             </button>
-            <button className="btn btn--secondary" onClick={reset} disabled={status === 'analyzing'}>
+            <button
+              className="btn btn--secondary"
+              onClick={clearAll}
+              disabled={status === 'analyzing'}
+            >
               Otra
             </button>
           </div>
@@ -235,10 +462,15 @@ export default function MvpPage() {
       {status === 'analyzing' && (
         <section className="mvp__loading">
           <span className="spinner" />
-          <p>El modelo está revisando la foto. Suele tardar entre 5 y 15 segundos.</p>
+          <p>
+            {photos.length > 1
+              ? `El modelo está revisando ${photos.length} fotos, una por una. Suele tardar entre 10 y 40 segundos.`
+              : 'El modelo está revisando la foto. Suele tardar entre 5 y 15 segundos.'}
+          </p>
         </section>
       )}
 
+      {notice && <p className="mvp__notice">{notice}</p>}
       {error && <p className="mvp__error">{error}</p>}
 
       {result && (
@@ -277,6 +509,16 @@ export default function MvpPage() {
             {counts.total} criterios · {counts.pass} cumplen · {counts.fail} no cumplen ·{' '}
             {counts.hidden} no se ven
           </p>
+
+          {(response?.photos ?? 0) > 1 && (
+            <p className="mvp__counts">
+              Visita de {response?.photos} fotos, un solo resultado
+              {(response?.recovered?.criteria ?? 0) > 0
+                ? ` · ${response?.recovered?.criteria} criterios que una foto no veía los resolvió otra`
+                : ''}
+              .
+            </p>
+          )}
 
           {result.areas.map((area) => (
             <section key={area.areaId} className="mvp__area">
@@ -325,8 +567,8 @@ export default function MvpPage() {
             Resultado generado por un modelo de visión. Es una prueba: no sustituye la revisión de
             la visita.
           </p>
-          <button className="btn btn--primary mvp__big" onClick={reset}>
-            Probar con otra foto
+          <button className="btn btn--primary mvp__big" onClick={clearAll}>
+            {visitEnabled ? 'Probar con otra visita' : 'Probar con otra foto'}
           </button>
         </section>
       )}
@@ -427,12 +669,54 @@ export default function MvpPage() {
           color: var(--gris);
           text-align: center;
         }
-        .mvp__preview {
-          width: 100%;
-          max-height: 46vh;
-          object-fit: cover;
+        .mvp__shots {
+          display: grid;
+          grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+          gap: 0.5rem;
+        }
+        .mvp__shot {
+          position: relative;
+          margin: 0;
+          aspect-ratio: 1 / 1;
           border-radius: 10px;
+          overflow: hidden;
           border: 1px solid var(--linea);
+          background: var(--fondo);
+        }
+        .mvp__shot img {
+          width: 100%;
+          height: 100%;
+          object-fit: cover;
+          display: block;
+        }
+        .mvp__shot-remove {
+          position: absolute;
+          top: 2px;
+          right: 2px;
+          width: 24px;
+          height: 24px;
+          border-radius: 999px;
+          border: none;
+          background: rgba(20, 32, 43, 0.72);
+          color: #fff;
+          font-size: 1rem;
+          line-height: 1;
+          font-weight: 700;
+          cursor: pointer;
+        }
+        .mvp__shot-remove:disabled {
+          opacity: 0.4;
+          cursor: not-allowed;
+        }
+        .mvp__notice {
+          margin: 1rem;
+          padding: 0.8rem 1rem;
+          background: #fff8e6;
+          border-left: 4px solid #eab308;
+          border-radius: 8px;
+          font-size: 0.8rem;
+          font-weight: 600;
+          color: #7a5600;
         }
         .mvp__field {
           display: flex;

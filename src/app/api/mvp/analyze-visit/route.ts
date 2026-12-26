@@ -10,17 +10,22 @@
  * alguna cumple, cumple; solo queda "no se ve" cuando ninguna foto lo muestra.
  *
  * Igual que /api/mvp/analyze: sin login, sin base de datos, rúbrica fija.
+ *
+ * El endpoint solo contesta cuando el motor nuevo está encendido
+ * (`BBM_ENGINE_MODE=two-pass` + `OPENROUTER_API_KEY`). Si no, responde 503 con
+ * `code: 'visit_disabled'` y la página se queda con el modo de una foto.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
 import { analyzeVisit, type VisitPhoto } from '@/lib/engine/visit-aggregation';
+import { MAX_VISIT_PHOTOS, visitCapabilities } from '@/lib/engine/visit-capabilities';
 import { checkRateLimit } from '@/lib/rate-limit';
 import { MULTILLANTAS_MVP_CONFIG, MVP_CLIENT_ID, MVP_PHOTO_TYPES } from '@/lib/engine/mvp/multillantas-mvp-config';
 
 export const maxDuration = 120;
 
 const MAX_BYTES = 8 * 1024 * 1024;
-const MAX_PHOTOS = 5;
+const MAX_PHOTOS = MAX_VISIT_PHOTOS;
 const ACCEPTED_MIME = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
 function normalizePhotoType(value: unknown): string | null {
@@ -39,11 +44,15 @@ export async function POST(request: NextRequest) {
     request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
     request.headers.get('x-real-ip') ||
     'desconocida';
+  const capabilities = visitCapabilities();
   const apiKey = process.env.OPENROUTER_API_KEY;
-  if (!apiKey) {
+  if (!capabilities.visit || !apiKey) {
     return NextResponse.json(
-      { error: 'El servicio no tiene configurada la llave del modelo.' },
-      { status: 500 },
+      {
+        error: 'La evaluación de una visita con varias fotos no está encendida.',
+        code: 'visit_disabled',
+      },
+      { status: 503 },
     );
   }
 
@@ -107,7 +116,14 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const visit = await analyzeVisit(photos, MULTILLANTAS_MVP_CONFIG, { apiKey });
+    const visit = await analyzeVisit(photos, MULTILLANTAS_MVP_CONFIG, {
+      openrouterApiKey: apiKey,
+      // Si el modelo de decisión falla en una foto, esa foto se juzga con el
+      // motor de una pasada y la visita sigue; sin esta llave, la visita truena.
+      geminiApiKey: process.env.GOOGLE_AI_API_KEY,
+      decisionModel: process.env.BBM_DECISION_MODEL || undefined,
+      describeModel: process.env.BBM_DESCRIBE_MODEL || undefined,
+    });
     return NextResponse.json({
       ok: true,
       photos: visit.photos.length,
@@ -117,6 +133,7 @@ export async function POST(request: NextRequest) {
         engine: 'engine-v3-visit',
         model: visit.photos[0]?.decisionModel,
         describe_model: visit.photos[0]?.describeModel,
+        fallback_photos: visit.fallbackPhotos,
         tokens: visit.tokens,
         cost_usd: Math.round(visit.costUsd * 1e6) / 1e6,
         processing_time_ms: visit.processingTimeMs,

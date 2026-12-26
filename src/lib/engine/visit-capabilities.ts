@@ -14,7 +14,7 @@
 import { resolveEngineMode } from '@/lib/engine/analyzer';
 
 /** Tope de fotos por visita, compartido por la página y el endpoint. */
-export const MAX_VISIT_PHOTOS = 5;
+export const MAX_VISIT_PHOTOS = 12;
 
 export interface VisitCapabilities {
   /** `true` cuando la página puede mandar varias fotos en una sola evaluación. */

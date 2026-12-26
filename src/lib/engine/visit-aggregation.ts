@@ -139,11 +139,12 @@ export function aggregateRawResponses(responses: RawLLMResponse[]): RawLLMRespon
   const counts = { pass: 0, fail: 0, not_visible: 0 };
   for (const area of areas) for (const c of area.criteria) counts[c.status ?? 'not_visible'] += 1;
   const total = areas.reduce((sum, area) => sum + area.criteria.length, 0);
+  const judged = counts.pass + counts.fail;
 
   return {
     photoType: responses.find((r) => r.photoType)?.photoType,
     areas,
-    summary: `Visita de ${responses.length} fotos: ${total} criterios, ${counts.pass} cumplen, ${counts.fail} no cumplen y ${counts.not_visible} no se ven en ninguna foto.`,
+    summary: `Visita de ${responses.length} fotos: ${judged} de ${total} criterios juzgados (${counts.pass} cumplen, ${counts.fail} no cumplen) y ${counts.not_visible} sin veredicto.`,
   };
 }
 

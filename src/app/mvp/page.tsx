@@ -166,6 +166,7 @@ async function sendVisit(photos: PreparedPhoto[], photoType: string): Promise<Se
           mime_type: photo.mimeType,
           photo_type: photoType,
           toma: photo.toma || null,
+          name: photo.file.name,
         })),
       }),
       signal: controller.signal,

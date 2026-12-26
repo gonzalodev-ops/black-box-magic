@@ -42,6 +42,8 @@ export interface VisitPhoto {
   photoType?: string | null;
   /** Toma del recorrido que el promotor eligió para esta foto. */
   toma?: string | null;
+  /** Nombre del archivo tal como lo mandó la página (opcional). */
+  name?: string | null;
 }
 
 export interface VisitAnalysis {
@@ -60,9 +62,93 @@ export interface VisitAnalysis {
   fallbackPhotos: number;
   /** Ruteo por toma: qué toma se reconoció en cada foto y qué tomas faltaron. */
   routing: VisitRoutingReport;
+  /** Detalle por foto: qué foto produjo cada veredicto. */
+  photoDetail: VisitPhotoDetail;
   tokens: { input: number; output: number; total: number };
   costUsd: number;
   processingTimeMs: number;
+}
+
+/**
+ * Detalle por foto: qué foto produjo cada veredicto de la visita.
+ *
+ * Es un campo aparte del resultado: la página no lo usa y su forma no cambia.
+ * Sirve para defender un veredicto con su imagen y para armar documentos con
+ * la foto correcta al lado. `photoIndex` es 1-based y sigue el orden en que
+ * llegaron las fotos; es `null` cuando el criterio quedó sin veredicto.
+ */
+export interface VisitPhotoDetail {
+  /** Una entrada por foto, en el orden en que llegó. */
+  photos: Array<{
+    /** 1-based, el mismo número que usa `verdicts[].photoIndex`. */
+    index: number;
+    /** Nombre del archivo tal como lo mandó la página, si lo mandó. */
+    name: string | null;
+    /** Toma del recorrido asignada a esa foto. */
+    toma: string | null;
+    /** `true` cuando esa foto se juzgó con el motor de una pasada. */
+    fallback: boolean;
+  }>;
+  /** Un renglón por criterio de la visita, con la foto que lo decidió. */
+  verdicts: Array<{
+    areaId: string;
+    criterionId: string;
+    status: CriterionStatus;
+    photoIndex: number | null;
+  }>;
+}
+
+/**
+ * Con la misma regla de la agregación (una falla manda; si no, un
+ * cumplimiento), devuelve qué foto produjo el veredicto de cada criterio.
+ * `null` cuando ninguna foto lo vio.
+ */
+export function attributeVerdicts(
+  responses: RawLLMResponse[],
+): Array<{ areaId: string; criterionId: string; status: CriterionStatus; photoIndex: number | null }> {
+  const order: string[] = [];
+  const rows = new Map<string, { areaId: string; criterionId: string; status: CriterionStatus; photoIndex: number | null }>();
+
+  responses.forEach((response, position) => {
+    for (const area of response.areas) {
+      for (const criterion of area.criteria) {
+        const status = criterion.status ?? 'not_visible';
+        const key = `${area.areaId}:${criterion.criterionId}`;
+        const previous = rows.get(key);
+        if (!previous) {
+          order.push(key);
+          rows.set(key, {
+            areaId: area.areaId,
+            criterionId: criterion.criterionId,
+            status,
+            photoIndex: status === 'not_visible' ? null : position + 1,
+          });
+          continue;
+        }
+        if (previous.status === 'fail') continue;
+        if (status === 'fail') {
+          rows.set(key, {
+            areaId: area.areaId,
+            criterionId: criterion.criterionId,
+            status,
+            photoIndex: position + 1,
+          });
+          continue;
+        }
+        if (previous.status === 'pass') continue;
+        if (status === 'pass') {
+          rows.set(key, {
+            areaId: area.areaId,
+            criterionId: criterion.criterionId,
+            status,
+            photoIndex: position + 1,
+          });
+        }
+      }
+    }
+  });
+
+  return order.map((key) => rows.get(key)!);
 }
 
 /** Lo que se reconoció de cada foto y lo que la visita no trajo. */
@@ -384,10 +470,21 @@ export async function analyzeVisit(
     engine: 'engine-v3',
   };
 
+  const photoDetail: VisitPhotoDetail = {
+    photos: photos.map((photo, position) => ({
+      index: position + 1,
+      name: photo.name ?? null,
+      toma: tomaByPhoto[position] ?? null,
+      fallback: results[position]?.fallback === true,
+    })),
+    verdicts: attributeVerdicts(results.map((result) => result.rawResponse)),
+  };
+
   return {
     photos: results,
     rawResponse,
     result,
+    photoDetail,
     recovered: { criteria: recoveredKeys.size, byArea },
     fallbackPhotos: results.filter((r) => r.fallback).length,
     routing,

@@ -42,6 +42,8 @@ interface RawPhoto {
   photo_type?: unknown;
   /** Toma del recorrido que el promotor eligió para esta foto. */
   toma?: unknown;
+  /** Nombre del archivo, para poder citar la foto en el detalle. */
+  name?: unknown;
 }
 
 export async function POST(request: NextRequest) {
@@ -157,6 +159,7 @@ export async function POST(request: NextRequest) {
       mimeType: normalized.mimeType,
       photoType: normalizePhotoType(raw.photo_type),
       toma: typeof raw.toma === 'string' ? raw.toma : null,
+      name: typeof raw.name === 'string' ? raw.name : null,
     });
   }
 
@@ -174,6 +177,9 @@ export async function POST(request: NextRequest) {
       photos: visit.photos.length,
       result: visit.result,
       recovered: visit.recovered,
+      // Campo nuevo: qué foto produjo cada veredicto. La página no lo usa y
+      // los campos de arriba quedan igual.
+      photo_detail: visit.photoDetail,
       meta: {
         engine: 'engine-v3-visit',
         model: visit.photos[0]?.decisionModel,

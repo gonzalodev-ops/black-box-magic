@@ -56,11 +56,12 @@ export const DEFAULT_DESCRIBE_MODEL = 'openai/gpt-6-luna';
 export const MAX_DECISION_VOTES = 5;
 
 /** Cuántos votos pide el motor. `BBM_DECISION_VOTES`, entre 1 y 5; default 1. */
-export const DEFAULT_DECISION_VOTES = 3;
+export const DEFAULT_DECISION_VOTES = 1;
 
 export function resolveDecisionVotes(env: NodeJS.ProcessEnv = process.env): number {
   const raw = (env.BBM_DECISION_VOTES ?? '').trim();
-  // Sin variable, el motor vota tres veces: es lo que estabiliza el veredicto.
+  // Sin variable no se vota: el autovoto no estabilizó el puntaje y lo sesga
+  // hacia arriba (medido el 25-dic), así que queda apagado por defecto.
   if (raw === '') return DEFAULT_DECISION_VOTES;
   const votes = Number(raw);
   if (!Number.isFinite(votes) || votes < 1) return DEFAULT_DECISION_VOTES;

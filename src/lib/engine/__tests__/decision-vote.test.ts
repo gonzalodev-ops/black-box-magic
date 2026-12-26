@@ -58,10 +58,10 @@ describe('voteOnDecisions', () => {
 });
 
 describe('resolveDecisionVotes', () => {
-  it('por defecto vota tres veces', () => {
-    expect(resolveDecisionVotes({} as NodeJS.ProcessEnv)).toBe(3);
+  it('por defecto no vota', () => {
+    expect(resolveDecisionVotes({} as NodeJS.ProcessEnv)).toBe(1);
     expect(resolveDecisionVotes({ BBM_DECISION_VOTES: '1' } as NodeJS.ProcessEnv)).toBe(1);
-    expect(resolveDecisionVotes({ BBM_DECISION_VOTES: 'abc' } as NodeJS.ProcessEnv)).toBe(3);
+    expect(resolveDecisionVotes({ BBM_DECISION_VOTES: 'abc' } as NodeJS.ProcessEnv)).toBe(1);
   });
 
   it('lee el número de votos y lo acota a 5', () => {

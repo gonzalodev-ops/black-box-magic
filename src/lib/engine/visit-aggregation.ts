@@ -280,7 +280,7 @@ export async function analyzeVisit(
       if (label) judgedTomas.add(label);
     }
   }
-  const coveredLabels = new Set<string>([...seenTomas, ...judgedTomas]);
+  const coveredLabels = new Set<string>(Array.from(seenTomas).concat(Array.from(judgedTomas)));
   const scoringConfig =
     routingEnabled && coveredLabels.size > 0 ? configForTomas(config, coveredLabels) : config;
   const selection = selectAreasForPhotoType(

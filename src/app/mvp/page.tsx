@@ -448,13 +448,15 @@ export default function MvpPage() {
                   ? `Evaluar visita (${photos.length} fotos)`
                   : 'Evaluar foto'}
             </button>
-            <button
-              className="btn btn--secondary"
-              onClick={clearAll}
-              disabled={status === 'analyzing'}
-            >
-              Otra
-            </button>
+            {!visitEnabled && (
+              <button
+                className="btn btn--secondary"
+                onClick={clearAll}
+                disabled={status === 'analyzing'}
+              >
+                Otra foto
+              </button>
+            )}
           </div>
         </section>
       )}

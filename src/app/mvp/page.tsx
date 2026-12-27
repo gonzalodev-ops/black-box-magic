@@ -423,8 +423,11 @@ export default function MvpPage() {
             Llevas {shots.length} de {tomas.length} fotos
           </h1>
           <p className="mvp__status">
-            {evaluated} de {shots.length} tomas evaluadas
-            {running ? ' · terminando de evaluar…' : ''}
+            {running
+              ? 'Terminando de evaluar la última toma…'
+              : evaluated === shots.length
+                ? 'Todas las tomas están evaluadas.'
+                : `Evaluadas ${evaluated} de ${shots.length}.`}
           </p>
           {missedTomas.length > 0 && (
             <p className="mvp__detail">
@@ -434,8 +437,12 @@ export default function MvpPage() {
               llevas.
             </p>
           )}
-          <button className="btn btn--primary mvp__big" onClick={startResult} disabled={shots.length === 0}>
-            Evaluar
+          <button
+            className="btn btn--primary mvp__big"
+            onClick={startResult}
+            disabled={shots.length === 0 || running}
+          >
+            {running ? 'Evaluando…' : 'Evaluar'}
           </button>
           <ul className="mvp__list">
             {tomas.map((toma, position) => {

@@ -52,6 +52,7 @@ export function buildInventoryPrompt(): string {
     '',
     'Reglas:',
     '- Solo hechos verificables: qué equipo se ve, qué llantas y cómo están acomodadas, qué rótulos y marcas se leen (cita el texto), qué muebles hay, qué objetos están en el piso o sobre superficies, si hay personas y qué ropa traen, puertas, paredes, pisos, vehículos.',
+    '- Los nombres de marca y los textos se copian letra por letra como se leen en la foto. Si no se lee con claridad, no se nombra: es mejor omitirlo que escribir otra marca.',
     '- Sin calificar: no digas si está bien, mal, ordenado, sucio ni completo.',
     '- Nada que la foto no muestre. Si no se ve, no se menciona. No supongas lo que hay fuera de cuadro.',
     '- Cada hecho en una línea corta, en español de México.',
@@ -76,6 +77,9 @@ export function buildFindingsPrompt(criterios: string[]): string {
     '- Cada punto de "corregir" y de "bien" tiene que corresponder a algo que se ve en la foto o en el inventario. Si no se ve, no se reporta.',
     '- Prohibido reportar lo que falta por no estar en el encuadre. Nada de "no se ve", "no se alcanza a ver", "no se puede evaluar".',
     '- No inventes defectos: si la foto muestra el piso limpio, no reportes basura.',
+    '- En "bien" escribe solo lo que el inventario lista. No agregues marcas, nombres ni objetos que el inventario no mencione.',
+    '- Si nombras una marca, un letrero o el nombre del negocio, tiene que aparecer escrito así en el inventario de esta foto. Si no aparece, no lo nombres.',
+    '- Un objeto, un hallazgo: si dos puntos hablan del mismo objeto en la misma foto, escríbelo una sola vez, el más importante.',
     '- Escribe como se lo dirías al gerente de la sucursal: corto, concreto, sin tecnicismos y sin regañar.',
     '- Si la foto no muestra nada que corregir, deja "corregir" vacío. Nunca dejes las dos listas vacías.',
     '',
@@ -111,6 +115,65 @@ function cleanLine(value: unknown, max = 200): string {
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 }
 
+/**
+ * Marcas que aparecen en estas fotos. Una marca solo se puede nombrar si el
+ * inventario de esa foto la trae: si el inventario no la dice, el modelo la está
+ * leyendo mal (pasó con «Dunlop» donde el letrero dice «Uniroyal»).
+ */
+const MARCAS = [
+  'michelin',
+  'bfgoodrich',
+  'bf goodrich',
+  'uniroyal',
+  'dunlop',
+  'goodyear',
+  'bridgestone',
+  'pirelli',
+  'continental',
+  'falken',
+  'yokohama',
+  'cooper',
+  'hunter',
+  'parazzini',
+  'kia',
+  'nissan',
+  'toyota',
+  'honda',
+  'ford',
+  'chevrolet',
+  'volkswagen',
+  'ram',
+];
+
+/** `true` cuando el texto nombra una marca que el inventario de la foto no trae. */
+export function nombraMarcaFueraDelInventario(texto: string, inventario: string): boolean {
+  const hay = texto.toLowerCase();
+  const inv = inventario.toLowerCase();
+  return MARCAS.some((marca) => hay.includes(marca) && !inv.includes(marca));
+}
+
+function palabras(texto: string): Set<string> {
+  return new Set(
+    texto
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .split(/\s+/)
+      .filter((word) => word.length > 2),
+  );
+}
+
+/** Dos textos hablan de lo mismo cuando comparten la mayoría de sus palabras. */
+export function mismoAsunto(a: string, b: string): boolean {
+  const A = palabras(a);
+  const B = palabras(b);
+  if (A.size === 0 || B.size === 0) return false;
+  let comunes = 0;
+  for (const word of A) if (B.has(word)) comunes += 1;
+  return comunes / Math.min(A.size, B.size) >= 0.6;
+}
+
 export function parseReporte(text: string): { corregir: Hallazgo[]; bien: string[] } {
   const cleaned = text.trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
   let parsed: unknown;
@@ -137,6 +200,32 @@ export function parseReporte(text: string): { corregir: Hallazgo[]; bien: string
     }
   }
   return { corregir: corregir.slice(0, 8), bien: bien.slice(0, 8) };
+}
+
+/**
+ * Deja el reporte listo para la pantalla: fuera lo que nombra marcas que el
+ * inventario no trae, un solo hallazgo por objeto, y las confirmaciones
+ * agrupadas y recortadas a las que de verdad le dicen algo al gerente.
+ */
+export function depurarReporte(
+  reporte: { corregir: Hallazgo[]; bien: string[] },
+  inventario: string[],
+): { corregir: Hallazgo[]; bien: string[] } {
+  const inv = inventario.join(' · ');
+  const corregir: Hallazgo[] = [];
+  for (const hallazgo of reporte.corregir) {
+    const texto = `${hallazgo.titulo} ${hallazgo.porque}`;
+    if (nombraMarcaFueraDelInventario(texto, inv)) continue;
+    if (corregir.some((previo) => mismoAsunto(previo.titulo, hallazgo.titulo))) continue;
+    corregir.push(hallazgo);
+  }
+  const bien: string[] = [];
+  for (const linea of reporte.bien) {
+    if (nombraMarcaFueraDelInventario(linea, inv)) continue;
+    if (bien.some((previa) => mismoAsunto(previa, linea))) continue;
+    bien.push(linea);
+  }
+  return { corregir: corregir.slice(0, 6), bien: bien.slice(0, 6) };
 }
 
 export async function runReporteFoto(
@@ -204,7 +293,7 @@ export async function runReporteFoto(
     maxTokens: 1200,
     timeoutMs,
   });
-  const reporte = parseReporte(findingsResult.text);
+  const reporte = depurarReporte(parseReporte(findingsResult.text), inventario);
 
   return {
     ...reporte,

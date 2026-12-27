@@ -78,6 +78,7 @@ export function buildFindingsPrompt(criterios: string[]): string {
     '- Prohibido reportar lo que falta por no estar en el encuadre. Nada de "no se ve", "no se alcanza a ver", "no se puede evaluar".',
     '- No inventes defectos: si la foto muestra el piso limpio, no reportes basura.',
     '- En "bien" escribe solo lo que el inventario lista. No agregues marcas, nombres ni objetos que el inventario no mencione.',
+    '- En "bien" solo entra lo que confirma que algo está en orden respecto de lo que se espera de esta zona: ordenado, limpio, legible, completo, surtido, identificado, señalizado, despejado, uniformado, vigente, en buen estado. Describir la escena ("hay dos personas", "se ven vehículos") no es una confirmación y no entra.',
     '- Si nombras una marca, un letrero o el nombre del negocio, tiene que aparecer escrito así en el inventario de esta foto. Si no aparece, no lo nombres.',
     '- Un objeto, un hallazgo: si dos puntos hablan del mismo objeto en la misma foto, escríbelo una sola vez, el más importante.',
     '- Escribe como se lo dirías al gerente de la sucursal: corto, concreto, sin tecnicismos y sin regañar.',
@@ -213,6 +214,43 @@ export function parseReporte(text: string): { corregir: Hallazgo[]; bien: string
 }
 
 /**
+ * Una confirmación solo sirve si dice que algo quedó en orden. Describir la
+ * escena ("dos personas caminan", "se ven vehículos") no le dice nada al
+ * gerente y no entra.
+ */
+const PALABRAS_ORDEN = [
+  'ordenad',
+  'limpio',
+  'limpia',
+  'legible',
+  'completo',
+  'completa',
+  'surtid',
+  'identificad',
+  'senaliz',
+  'despejad',
+  'uniformad',
+  'vigente',
+  'en buen estado',
+  'sin manchas',
+  'sin basura',
+  'sin llantas',
+  'en orden',
+  'acomodad',
+  'etiquetad',
+  'pintad',
+  'funcionando',
+];
+
+export function confirmaAlgoEnOrden(linea: string): boolean {
+  const texto = linea
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  return PALABRAS_ORDEN.some((palabra) => texto.includes(palabra));
+}
+
+/**
  * Deja el reporte listo para la pantalla: fuera lo que nombra marcas que el
  * inventario no trae, un solo hallazgo por objeto, y las confirmaciones
  * agrupadas y recortadas a las que de verdad le dicen algo al gerente.
@@ -232,6 +270,7 @@ export function depurarReporte(
   const bien: string[] = [];
   for (const linea of reporte.bien) {
     if (nombraMarcaFueraDelInventario(linea, inv)) continue;
+    if (!confirmaAlgoEnOrden(linea)) continue;
     if (bien.some((previa) => mismoAsunto(previa, linea))) continue;
     bien.push(linea);
   }

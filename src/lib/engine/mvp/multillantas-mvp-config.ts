@@ -69,19 +69,14 @@ export const MVP_TOMAS: ReadonlyArray<{
     id: 'toma_02_fachada_trasera_patio',
     label: 'Fachada trasera y patio trasero',
     detail: 'El inmueble por atrás y el patio de atrás, con lo que se guarda ahí.',
-    criteria: ['fachada_trasera', 'patio_trasero_ordenado'],
+    criteria: ['patio_trasero_ordenado'],
   },
   {
     id: 'toma_03_estacionamiento_recepcion_patio',
     label: 'Estacionamiento, recepción de vehículos y patio frente',
     detail:
       'Desde la calle hacia adentro: el señalamiento de la Trimarca, la recepción de vehículos, el patio de enfrente y el área de atención a clientes.',
-    criteria: [
-      'estacionamiento_trimarca',
-      'recepcion_vehiculos_despejada',
-      'patio_frente_ordenado',
-      'atencion_clientes_patio',
-    ],
+    criteria: ['recepcion_vehiculos_despejada'],
   },
   {
     id: 'toma_04_cuarto_residuos',
@@ -93,50 +88,50 @@ export const MVP_TOMAS: ReadonlyArray<{
     id: 'toma_05_taller_equipo',
     label: 'Taller y equipo',
     detail: 'El área de trabajo con la rampa, la alineadora y el otro perfil montados.',
-    criteria: ['taller_equipo_ordenado', 'rampa_alineadora', 'alineadora_otro_perfil'],
+    criteria: ['taller_equipo_ordenado'],
   },
   {
     id: 'toma_06_desmontadora_torno',
     label: 'Desmontadora y torno de rectificado',
     detail: 'Un encuadre donde se vean las dos máquinas; si el taller es grande, dos tomas.',
-    criteria: ['desmontadora', 'torno_rectificado'],
+    criteria: ['torno_rectificado'],
   },
   {
     id: 'toma_07_almacen_entrada',
     label: 'Almacén: entrada y acomodo',
     detail: 'Desde la entrada del almacén, por el pasillo, con los anaqueles a los lados.',
-    criteria: ['almacen_por_medida', 'acomodo_producto_almacen', 'entrada_almacen'],
+    criteria: ['acomodo_producto_almacen'],
   },
   {
     id: 'toma_08_almacen_etiquetas',
     label: 'Almacén: etiquetas del producto',
     detail:
       'Plano cercano de una llanta con la etiqueta de Multillantas Nieto y la del fabricante legibles.',
-    criteria: ['etiqueta_multillantas', 'identificacion_fabricante'],
+    criteria: ['identificacion_fabricante'],
   },
   {
     id: 'toma_09_mostrador_caja_precios',
     label: 'Mostrador, caja y lista de precios',
     detail: 'Desde el lado del cliente: mostrador, caja y la lista de precios legible.',
-    criteria: ['mostrador_ordenado', 'lista_precios'],
+    criteria: ['lista_precios'],
   },
   {
     id: 'toma_10_recepcion_asesor',
     label: 'Recepción con el asesor, uniforme y checador',
     detail: 'A quien atiende de frente y con el uniforme, y el checador con su registro del día.',
-    criteria: ['asesor_uniformado', 'uniforme_completo', 'checador'],
+    criteria: ['asesor_uniformado'],
   },
   {
     id: 'toma_11_sala_banos_oficina',
     label: 'Sala de espera, baños y oficina',
     detail: 'Cuatro encuadres: la sala, el interior de cada baño y la oficina.',
-    criteria: ['sala_espera', 'oficina_ordenada', 'bano_damas', 'bano_caballeros', 'bano_sala_espera'],
+    criteria: ['sala_espera'],
   },
   {
     id: 'toma_12_piso_venta_marca',
     label: 'Piso de venta: publicidad y material de marca',
     detail: 'De frente a la exhibición, con las tres marcas surtidas y la publicidad colgada.',
-    criteria: ['publicidad_vigente', 'material_marca', 'tres_marcas_exhibidas'],
+    criteria: ['tres_marcas_exhibidas'],
   },
 ];
 
@@ -499,13 +494,69 @@ const AREA_SEEDS: AreaSeed[] = [
   },
 ];
 
-const AREAS: EvaluationArea[] = normalize(AREA_SEEDS).map((area) => ({
+/** Lista corta para la prueba: un criterio por toma, el que una foto de esa toma sí puede probar. */
+export const MVP_SHORT_LIST: ReadonlySet<string> = new Set([
+  'fachada_frente_completa',
+  'patio_trasero_ordenado',
+  'recepcion_vehiculos_despejada',
+  'cuarto_residuos',
+  'taller_equipo_ordenado',
+  'torno_rectificado',
+  'acomodo_producto_almacen',
+  'identificacion_fabricante',
+  'lista_precios',
+  'asesor_uniformado',
+  'sala_espera',
+  'tres_marcas_exhibidas',
+]);
+
+/**
+ * Criterios reescritos para la lista corta: mismo id y misma toma, redacción que
+ * una foto de esa toma sí puede contestar. El criterio original pedía cosas que
+ * una foto no prueba (por ejemplo "de esquina a esquina") y el motor contestaba
+ * "no se ve" aunque la toma estuviera hecha.
+ */
+const SHORT_LIST_REWRITES: Record<string, { name: string; description: string }> = {
+  fachada_frente_completa: {
+    name: 'Fachada: nombre y marca legibles',
+    description:
+      'Debe mostrar: la fachada con el nombre del negocio y al menos una marca de llanta legibles en la foto. Incumple: no se lee el nombre del negocio o no se lee ninguna marca. Foto del recorrido: Fachada de frente.',
+  },
+  patio_trasero_ordenado: {
+    name: 'Patio trasero despejado',
+    description:
+      'Debe mostrar: el patio de atrás sin llantas, basura ni material acumulado. Incumple: hay llantas, basura o material tirado en el patio. Foto del recorrido: Fachada trasera y patio trasero.',
+  },
+  cuarto_residuos: {
+    name: 'Contenedores de residuos a la vista',
+    description:
+      'Debe mostrar: los contenedores de residuos dentro del cuarto o jaula. Incumple: el cuarto no tiene contenedores o están fuera de él. Foto del recorrido: Cuarto de residuos peligrosos.',
+  },
+  lista_precios: {
+    name: 'Lista de precios legible',
+    description:
+      'Debe mostrar: la lista de precios con importes legibles en la foto. Incumple: no hay lista de precios a la vista o no se leen los importes. Foto del recorrido: Mostrador, caja y lista de precios.',
+  },
+  sala_espera: {
+    name: 'Sala de espera limpia y con asientos',
+    description:
+      'Debe mostrar: la sala de espera limpia y con asientos libres. Incumple: está sucia, con basura o sin asientos disponibles. Foto del recorrido: Sala de espera, baños y oficina.',
+  },
+};
+
+const AREAS: EvaluationArea[] = normalize(
+  AREA_SEEDS.map((area) => ({
+    ...area,
+    criteria: area.criteria.filter((criterion) => MVP_SHORT_LIST.has(criterion.id)),
+  })).filter((area) => area.criteria.length > 0),
+).map((area) => ({
   id: area.id,
   name: area.name,
   description: area.description,
   weight: area.weight,
   criteria: normalize(area.criteria).map((criterion) => ({
     ...criterion,
+    ...(SHORT_LIST_REWRITES[criterion.id] ?? {}),
     toma: TOMA_BY_CRITERION.get(criterion.id),
   })),
 }));

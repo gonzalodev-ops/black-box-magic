@@ -145,11 +145,22 @@ const MARCAS = [
   'ram',
 ];
 
-/** `true` cuando el texto nombra una marca que el inventario de la foto no trae. */
+/** Las marcas que la cadena maneja. Cualquier otra es una mala lectura. */
+const MARCAS_PERMITIDAS = ['michelin', 'bfgoodrich', 'bf goodrich', 'uniroyal'];
+
+/**
+ * `true` cuando el texto nombra una marca que no se puede sostener: o no es de
+ * las que la cadena maneja (el modelo leyó mal el letrero), o el inventario de
+ * esa foto no la trae.
+ */
 export function nombraMarcaFueraDelInventario(texto: string, inventario: string): boolean {
   const hay = texto.toLowerCase();
   const inv = inventario.toLowerCase();
-  return MARCAS.some((marca) => hay.includes(marca) && !inv.includes(marca));
+  return MARCAS.some((marca) => {
+    if (!hay.includes(marca)) return false;
+    if (!MARCAS_PERMITIDAS.includes(marca)) return true;
+    return !inv.includes(marca);
+  });
 }
 
 function palabras(texto: string): Set<string> {

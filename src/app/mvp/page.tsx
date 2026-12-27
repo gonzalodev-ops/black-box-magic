@@ -68,6 +68,54 @@ interface PreparedPhoto {
 
 type SendResult = { payload: AnalyzeResponse } | { error: string };
 
+interface Hallazgo {
+  titulo: string;
+  porque: string;
+}
+
+interface ReporteToma {
+  corregir: Hallazgo[];
+  bien: string[];
+  photoUrl: string;
+  label: string;
+}
+
+interface HallazgosResponse {
+  ok: boolean;
+  corregir: Hallazgo[];
+  bien: string[];
+  meta?: { processing_time_ms?: number; cost_usd?: number };
+}
+
+/**
+ * Reporte de una foto: qué corregir y qué está bien en esa zona. Sustituye al
+ * veredicto criterio por criterio; la pregunta al modelo es qué se ve.
+ */
+async function sendReporte(
+  photo: PreparedPhoto,
+): Promise<{ payload: HallazgosResponse } | { error: string }> {
+  try {
+    const res = await fetch('/api/mvp/hallazgos', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ image: photo.base64, mime_type: photo.mimeType, toma: photo.toma }),
+    });
+    if (!res.ok) {
+      return { error: await readServerError(res, 'No se pudo evaluar la foto.') };
+    }
+    const payload = await res.json().catch(() => null);
+    if (!payload?.ok) {
+      return { error: payload?.error || 'La respuesta del servidor vino incompleta. Intenta de nuevo.' };
+    }
+    return { payload: payload as HallazgosResponse };
+  } catch {
+    return {
+      error:
+        'Se cortó la conexión antes de que el servidor contestara. Revisa tu red e intenta otra vez, dejando esta página abierta.',
+    };
+  }
+}
+
 const STATUS_LABEL: Record<CriterionStatus, string> = {
   pass: 'Cumple',
   fail: 'No cumple',
@@ -237,7 +285,7 @@ export default function MvpPage() {
   const [shots, setShots] = useState<Shot[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [verdicts, setVerdicts] = useState<Record<string, CriterionRow>>({});
+  const [reportes, setReportes] = useState<Record<string, ReporteToma>>({});
   const [evalState, setEvalState] = useState<Record<string, TomaState>>({});
 
   // El recorrido viene del servidor: son las mismas tomas del protocolo, en orden.
@@ -291,25 +339,27 @@ export default function MvpPage() {
    */
   const evaluateShot = useCallback(async (toma: Toma, shot: Shot) => {
     setEvalState((current) => ({ ...current, [toma.id]: 'running' }));
-    const result = await sendVisit(
-      [
-        {
-          file: shot.file,
-          base64: shot.base64,
-          mimeType: shot.mimeType,
-          previewUrl: shot.previewUrl,
-          toma: shot.toma,
-        },
-      ],
-      'general',
-    );
+    const result = await sendReporte({
+      file: shot.file,
+      base64: shot.base64,
+      mimeType: shot.mimeType,
+      previewUrl: shot.previewUrl,
+      toma: shot.toma,
+    });
     if ('error' in result) {
       setEvalState((current) => ({ ...current, [toma.id]: 'error' }));
       setError(result.error);
       return;
     }
-    const rows = rowsFromResponse(result.payload as VisitResponse, shot.previewUrl);
-    setVerdicts((current) => mergeVerdicts(current, rows));
+    setReportes((current) => ({
+      ...current,
+      [toma.id]: {
+        corregir: result.payload.corregir ?? [],
+        bien: result.payload.bien ?? [],
+        photoUrl: shot.previewUrl,
+        label: toma.label,
+      },
+    }));
     setEvalState((current) => ({ ...current, [toma.id]: 'done' }));
   }, []);
 
@@ -331,11 +381,9 @@ export default function MvpPage() {
           tomaLabel: toma.label,
         };
         setShots((current) => [...current.filter((item) => item.toma !== toma.id), shot]);
-        setVerdicts((current) =>
-          // Si se repite una toma, sus veredictos viejos se van antes de juzgar la nueva foto.
-          Object.fromEntries(
-            Object.entries(current).filter(([, row]) => row.tomaId !== toma.id),
-          ),
+        setReportes((current) =>
+          // Si se repite una toma, su reporte viejo se va antes de juzgar la nueva foto.
+          Object.fromEntries(Object.entries(current).filter(([key]) => key !== toma.id)),
         );
         void evaluateShot(toma, shot);
         goNext(index + 1);
@@ -364,27 +412,24 @@ export default function MvpPage() {
       current.forEach((shot) => URL.revokeObjectURL(shot.previewUrl));
       return [];
     });
-    setVerdicts({});
+    setReportes({});
     setEvalState({});
     setError(null);
     setIndex(0);
     setStep('intro');
   }, []);
 
-  const rows = Object.values(verdicts);
-  const findings = rows
-    .filter((row) => row.status === 'fail' && row.photoUrl)
-    .sort((a, b) => b.areaWeight - a.areaWeight);
-  const good = rows
-    .filter((row) => row.status === 'pass')
-    .sort((a, b) => b.areaWeight - a.areaWeight);
-  const unseenNames = new Set(rows.filter((row) => row.status === 'not_visible').map((row) => row.name));
+  // Lo que el resultado muestra sale de los reportes de cada foto: hallazgos por
+  // un lado, confirmaciones por el otro. Nada de criterios sin veredicto.
+  const corregir = Object.entries(reportes).flatMap(([tomaId, reporte]) =>
+    reporte.corregir.map((hallazgo) => ({ ...hallazgo, tomaId, photoUrl: reporte.photoUrl, label: reporte.label })),
+  );
+  const bien = Object.entries(reportes).flatMap(([tomaId, reporte]) =>
+    reporte.bien.map((linea) => ({ linea, tomaId, label: reporte.label })),
+  );
 
+  // Las tomas que faltan se piden aquí, antes de cerrar, no en el resultado.
   const missedTomas = tomas.filter((toma) => !shots.some((shot) => shot.toma === toma.id));
-  const unseenByToma = tomas
-    .filter((toma) => shots.some((shot) => shot.toma === toma.id))
-    .map((toma) => ({ id: toma.id, label: toma.label, criteria: toma.criteria.filter((name) => unseenNames.has(name)) }))
-    .filter((toma) => toma.criteria.length > 0);
 
   const evaluated = Object.values(evalState).filter((state) => state === 'done').length;
   const running = Object.values(evalState).some((state) => state === 'running');
@@ -484,6 +529,14 @@ export default function MvpPage() {
             {evaluated} de {shots.length} tomas evaluadas
             {running ? ' · terminando de evaluar…' : ''}
           </p>
+          {missedTomas.length > 0 && (
+            <p className="mvp__detail">
+              Te falta{missedTomas.length === 1 ? '' : 'n'} {missedTomas.length} toma
+              {missedTomas.length === 1 ? '' : 's'}: {missedTomas.map((toma) => toma.label).join(', ')}. Tómala
+              {missedTomas.length === 1 ? '' : 's'} ahora tocándola en la lista; si no, el resultado sale con lo que
+              llevas.
+            </p>
+          )}
           <button className="btn btn--primary mvp__big" onClick={startResult} disabled={shots.length === 0}>
             Evaluar
           </button>
@@ -528,16 +581,16 @@ export default function MvpPage() {
           <h1 className="mvp__title">Resultado de la visita</h1>
 
           <h2 className="mvp__section">Esto hay que corregir</h2>
-          {findings.length === 0 ? (
-            <p className="mvp__none">Con las fotos que llegaron, no hay nada que corregir.</p>
+          {corregir.length === 0 ? (
+            <p className="mvp__none">Con estas fotos no encontramos nada que corregir.</p>
           ) : (
             <ul className="mvp__findings">
-              {findings.map((finding) => (
-                <li key={finding.criterionId}>
-                  <img src={finding.photoUrl} alt="" />
+              {corregir.map((hallazgo) => (
+                <li key={`${hallazgo.tomaId}-${hallazgo.titulo}`}>
+                  <img src={hallazgo.photoUrl} alt="" />
                   <div>
-                    <strong>{finding.name}</strong>
-                    <p>{finding.reason || 'No se vio cumplido en la foto.'}</p>
+                    <strong>{hallazgo.titulo}</strong>
+                    <p>{hallazgo.porque || hallazgo.label}</p>
                   </div>
                 </li>
               ))}
@@ -545,48 +598,14 @@ export default function MvpPage() {
           )}
 
           <h2 className="mvp__section">Esto está bien</h2>
-          {good.length === 0 ? (
-            <p className="mvp__none">Ningún criterio quedó cumplido con estas fotos.</p>
+          {bien.length === 0 ? (
+            <p className="mvp__none">Ninguna foto dejó una confirmación.</p>
           ) : (
             <ul className="mvp__good">
-              {good.map((item) => (
-                <li key={item.criterionId}>{item.name}</li>
+              {bien.map((item) => (
+                <li key={`${item.tomaId}-${item.linea}`}>{item.linea}</li>
               ))}
             </ul>
-          )}
-
-          <h2 className="mvp__section">Falta fotografiar</h2>
-          {missedTomas.length === 0 ? (
-            <p className="mvp__none">No faltó ninguna toma del recorrido.</p>
-          ) : (
-            <ul className="mvp__missing">
-              {missedTomas.map((toma) => (
-                <li key={toma.id}>
-                  <strong>{toma.label}</strong>
-                  <span>Sin foto: {toma.criteria.join(' · ')}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-
-          <h2 className="mvp__section">No se alcanzó a ver en la foto</h2>
-          {unseenByToma.length === 0 ? (
-            <p className="mvp__none">De lo fotografiado, todo se alcanzó a ver.</p>
-          ) : (
-            <>
-              <p className="mvp__detail">
-                Estas tomas sí se hicieron. En su foto no se alcanzó a ver lo que pide el criterio, así que no
-                cuentan ni como falta ni como incumplido.
-              </p>
-              <ul className="mvp__missing">
-                {unseenByToma.map((toma) => (
-                  <li key={toma.id}>
-                    <strong>{toma.label}</strong>
-                    <span>{toma.criteria.join(' · ')}</span>
-                  </li>
-                ))}
-              </ul>
-            </>
           )}
 
           <button className="btn btn--primary mvp__big" onClick={restart}>
@@ -611,11 +630,17 @@ export default function MvpPage() {
         }
         .mvp__top {
           background: #fff;
-          padding: 0.75rem 1rem;
+          padding: 0.9rem 1rem;
           border-bottom: 1px solid var(--linea);
+          display: flex;
+          align-items: center;
+          justify-content: flex-start;
         }
         .mvp__logo {
-          height: 44px;
+          height: 64px;
+          width: auto;
+          max-width: 100%;
+          object-fit: contain;
           display: block;
         }
         .mvp__intro,

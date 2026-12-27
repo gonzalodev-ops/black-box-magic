@@ -312,9 +312,18 @@ export default function MvpPage() {
   const corregir = Object.entries(reportes).flatMap(([tomaId, reporte]) =>
     reporte.corregir.map((hallazgo) => ({ ...hallazgo, tomaId, photoUrl: reporte.photoUrl, label: reporte.label })),
   );
-  const bien = Object.entries(reportes).flatMap(([tomaId, reporte]) =>
+  // Las confirmaciones se juntan de las doce fotos y se quedan las primeras: en
+  // un teléfono, cuarenta líneas de "esto está bien" no las lee nadie.
+  const bienTodas = Object.entries(reportes).flatMap(([tomaId, reporte]) =>
     reporte.bien.map((linea) => ({ linea, tomaId, label: reporte.label })),
   );
+  const bien: typeof bienTodas = [];
+  for (const item of bienTodas) {
+    const clave = item.linea.toLowerCase().slice(0, 40);
+    if (bien.some((previa) => previa.linea.toLowerCase().slice(0, 40) === clave)) continue;
+    bien.push(item);
+    if (bien.length >= 8) break;
+  }
 
   // Las tomas que faltan se piden aquí, antes de cerrar, no en el resultado.
   const missedTomas = tomas.filter((toma) => !shots.some((shot) => shot.toma === toma.id));

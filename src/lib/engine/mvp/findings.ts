@@ -169,8 +169,7 @@ export function mismoAsunto(a: string, b: string): boolean {
   const A = palabras(a);
   const B = palabras(b);
   if (A.size === 0 || B.size === 0) return false;
-  let comunes = 0;
-  for (const word of A) if (B.has(word)) comunes += 1;
+  const comunes = Array.from(A).filter((word) => B.has(word)).length;
   return comunes / Math.min(A.size, B.size) >= 0.6;
 }
 

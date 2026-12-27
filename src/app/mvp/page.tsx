@@ -731,5 +731,24 @@ export default function MvpPage() {
   );
 }
 
+type TomaState = 'running' | 'done' | 'error';
+
+interface Shot {
+  file: File;
+  base64: string;
+  mimeType: string;
+  previewUrl: string;
+  toma: string;
+  tomaLabel: string;
+}
+
+/** Una toma del recorrido, tal como la manda el servidor. */
+interface Toma {
+  id: string;
+  label: string;
+  detail: string;
+  criteria: string[];
+}
+
 /** Pantalla del recorrido. */
 type Step = 'intro' | 'capture' | 'review' | 'analyzing' | 'result';

@@ -41,6 +41,8 @@ export interface ReporteOptions {
   apiKey: string;
   model?: string;
   timeoutMs?: number;
+  /** Versión exigente del prompt de hallazgos (ruta /mvp3). */
+  estricto?: boolean;
 }
 
 export function buildInventoryPrompt(): string {
@@ -62,7 +64,7 @@ export function buildInventoryPrompt(): string {
   ].join('\n');
 }
 
-export function buildFindingsPrompt(criterios: string[]): string {
+export function buildFindingsPrompt(criterios: string[], estricto = false): string {
   return [
     'Eres un inspector visual de puntos de venta de llantas. Recibes UNA foto y el inventario de lo que esa foto muestra.',
     '',
@@ -72,6 +74,15 @@ export function buildFindingsPrompt(criterios: string[]): string {
     '',
     ...(criterios.length > 0
       ? ['Esto es lo que se espera de esta zona del recorrido (úsalo como referencia de qué mirar, sin dar veredicto de cada punto):', ...criterios.map((c) => `- ${c}`), '']
+      : []),
+    ...(estricto
+      ? [
+          'Modo exigente: mide la zona contra el estándar de una sucursal bien operada, no contra "esto se ve aceptable".',
+          'Cuenta como hallazgo todo lo que no cumple el estándar, aunque sea menor: desorden, suciedad, polvo, manchas, objetos fuera de su lugar, mal acomodados o apilados, sin etiqueta, con etiqueta ilegible, obstrucciones, equipos o anaqueles a medias, material de marca desactualizado o roto, señalización faltante o caída, uniforme incompleto.',
+          'No esperes a que algo esté roto para reportarlo: si no está como debería estar, es hallazgo.',
+          'Ordena de lo más grave a lo más leve y reporta hasta 8. Si la foto de verdad no da para tanto, reporta solo lo que la foto sostiene.',
+          '',
+        ]
       : []),
     'Reglas:',
     '- Cada punto de "corregir" y de "bien" tiene que corresponder a algo que se ve en la foto o en el inventario. Si no se ve, no se reporta.',
@@ -258,6 +269,7 @@ export function confirmaAlgoEnOrden(linea: string): boolean {
 export function depurarReporte(
   reporte: { corregir: Hallazgo[]; bien: string[] },
   inventario: string[],
+  maxCorregir = 6,
 ): { corregir: Hallazgo[]; bien: string[] } {
   const inv = inventario.join(' · ');
   const corregir: Hallazgo[] = [];
@@ -274,7 +286,7 @@ export function depurarReporte(
     if (bien.some((previa) => mismoAsunto(previa, linea))) continue;
     bien.push(linea);
   }
-  return { corregir: corregir.slice(0, 6), bien: bien.slice(0, 6) };
+  return { corregir: corregir.slice(0, maxCorregir), bien: bien.slice(0, 6) };
 }
 
 export async function runReporteFoto(
@@ -328,7 +340,7 @@ export async function runReporteFoto(
           {
             type: 'text',
             text: [
-              buildFindingsPrompt(criterios),
+              buildFindingsPrompt(criterios, options.estricto === true),
               '',
               '## INVENTARIO DE ESTA FOTO',
               inventario.length > 0 ? inventario.map((hecho) => `- ${hecho}`).join('\n') : '(sin inventario)',
@@ -342,7 +354,7 @@ export async function runReporteFoto(
     maxTokens: 1200,
     timeoutMs,
   });
-  const reporte = depurarReporte(parseReporte(findingsResult.text), inventario);
+  const reporte = depurarReporte(parseReporte(findingsResult.text), inventario, options.estricto === true ? 8 : 6);
 
   return {
     ...reporte,

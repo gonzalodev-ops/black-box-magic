@@ -78,8 +78,9 @@ export function buildFindingsPrompt(criterios: string[], estricto = false): stri
     ...(estricto
       ? [
           'Modo exigente: mide la zona contra el estándar de una sucursal bien operada, no contra "esto se ve aceptable".',
-          'Cuenta como hallazgo todo lo que no cumple el estándar, aunque sea menor: desorden, suciedad, polvo, manchas, objetos fuera de su lugar, mal acomodados o apilados, sin etiqueta, con etiqueta ilegible, obstrucciones, equipos o anaqueles a medias, material de marca desactualizado o roto, señalización faltante o caída, uniforme incompleto.',
+          'Cuenta como hallazgo todo lo que no cumple el estándar, aunque sea menor: desorden, suciedad, polvo, manchas, objetos fuera de su lugar o mal acomodados, sin etiqueta, con etiqueta ilegible, obstrucciones, equipos o anaqueles a medias, material de marca desactualizado o roto, señalización faltante o caída, uniforme incompleto.',
           'No esperes a que algo esté roto para reportarlo: si no está como debería estar, es hallazgo.',
+          'No cuentes como hallazgo: la decoración de temporada (guirnaldas, adornos de fiesta) ni la forma normal de guardar el material (llantas apiladas en sus columnas, herramienta o gatos hidráulicos guardados bajo la mesa o en su gabinete, refacciones en su estante).',
           'Ordena de lo más grave a lo más leve y reporta hasta 8. Si la foto de verdad no da para tanto, reporta solo lo que la foto sostiene.',
           '',
         ]

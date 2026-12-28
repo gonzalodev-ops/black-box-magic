@@ -571,9 +571,13 @@ export default function MvpPage() {
         <section className="mvp__result">
           <h1 className="mvp__title">Resultado de la visita</h1>
 
-          <h2 className="mvp__section">Esto hay que corregir</h2>
+          {(corregir.length > 0 || noZona.length === 0) && (
+            <h2 className="mvp__section">Esto hay que corregir</h2>
+          )}
           {corregir.length === 0 ? (
-            <p className="mvp__none">Con estas fotos no encontramos nada que corregir.</p>
+            noZona.length === 0 ? (
+              <p className="mvp__none">Con estas fotos no encontramos nada que corregir.</p>
+            ) : null
           ) : (
             <ul className="mvp__findings">
               {corregir.map((hallazgo, position) => (
@@ -895,6 +899,20 @@ export default function MvpPage() {
           margin: 0;
           font-size: 0.95rem;
           color: var(--gris);
+        }
+        .mvp__retry {
+          margin: 0.7rem 0 0;
+          padding: 0.7rem 1.2rem;
+          border: 1px solid var(--linea);
+          border-radius: 8px;
+          background: #fff;
+          color: inherit;
+          font: inherit;
+          font-size: 0.95rem;
+          cursor: pointer;
+        }
+        .mvp__retry:active {
+          background: #f2f2f2;
         }
         .mvp__error {
           margin: 1rem 0 0;

@@ -53,10 +53,13 @@ interface ReporteToma {
   bien: string[];
   photoUrl: string;
   label: string;
+  /** false cuando la foto no es de la zona de esta toma. */
+  zonaOk: boolean;
 }
 
 interface HallazgosResponse {
   ok: boolean;
+  zona_ok?: boolean;
   corregir: Hallazgo[];
   bien: string[];
   meta?: { processing_time_ms?: number; cost_usd?: number };
@@ -283,6 +286,7 @@ export default function MvpPage() {
         bien: result.payload.bien ?? [],
         photoUrl: shot.previewUrl,
         label: toma.label,
+        zonaOk: result.payload.zona_ok !== false,
       },
     }));
     setEvalState((current) => ({ ...current, [toma.id]: 'done' }));
@@ -378,6 +382,12 @@ export default function MvpPage() {
     bien.push(item);
     if (bien.length >= 8) break;
   }
+
+  // Fotos que no son de la zona: se avisa con la toma a la que pertenecen y se
+  // ofrece volver a tomarla, en lugar de dejar el resultado en blanco.
+  const noZona = Object.entries(reportes)
+    .filter(([, reporte]) => reporte.zonaOk === false)
+    .map(([tomaId, reporte]) => ({ tomaId, label: reporte.label }));
 
   // Las tomas que faltan se piden aquí, antes de cerrar, no en el resultado.
   const missedTomas = tomas.filter((toma) => !shots.some((shot) => shot.toma === toma.id));
@@ -583,6 +593,35 @@ export default function MvpPage() {
                 </li>
               ))}
             </ul>
+          )}
+
+          {noZona.length > 0 && (
+            <>
+              <h2 className="mvp__section">Fotos que no corresponden</h2>
+              <ul className="mvp__findings">
+                {noZona.map((item) => (
+                  <li key={item.tomaId} style={{ display: 'block' }}>
+                    <div>
+                      <strong>La foto no muestra la zona de esta toma</strong>
+                      <p>{item.label}</p>
+                      <button
+                        type="button"
+                        className="mvp__retry"
+                        onClick={() => {
+                          const next = tomas.findIndex((toma) => toma.id === item.tomaId);
+                          if (next >= 0) {
+                            setIndex(next);
+                            setStep('capture');
+                          }
+                        }}
+                      >
+                        Volver a tomar esta foto
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </>
           )}
 
           {bien.length > 0 && (

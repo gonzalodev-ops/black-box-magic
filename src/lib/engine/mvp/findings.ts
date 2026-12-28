@@ -31,6 +31,8 @@ export interface Hallazgo {
 export interface ReporteFoto {
   corregir: Hallazgo[];
   bien: string[];
+  /** false cuando la foto no muestra la zona de la toma: no hay hallazgos que dar. */
+  zonaOk: boolean;
   inventario: string[];
   model: string;
   processingTimeMs: number;
@@ -85,6 +87,8 @@ export function buildFindingsPrompt(criterios: string[], estricto = false): stri
           '',
         ]
       : []),
+    'Antes que nada decide si la foto corresponde a esta toma. Si la foto no muestra la zona que pide esta toma (por ejemplo, una foto del almacén en la toma de la fachada), contesta solo {"zona_ok": false, "corregir": [], "bien": []} y nada más: no reportes hallazgos ni confirmaciones de esa zona.',
+    '',
     'Reglas:',
     '- Cada punto de "corregir" y de "bien" tiene que corresponder a algo que se ve en la foto o en el inventario. Si no se ve, no se reporta.',
     '- Prohibido reportar lo que falta por no estar en el encuadre. Nada de "no se ve", "no se alcanza a ver", "no se puede evaluar".',
@@ -97,7 +101,7 @@ export function buildFindingsPrompt(criterios: string[], estricto = false): stri
     '- Si la foto no muestra nada que corregir, deja "corregir" vacío. Nunca dejes las dos listas vacías.',
     '',
     'Responde SOLO con este JSON, sin markdown:',
-    '{"corregir": [{"titulo": "<qué está mal>", "porque": "<qué se ve>"}], "bien": ["<lo que está bien>"]}',
+    '{"zona_ok": true, "corregir": [{"titulo": "<qué está mal>", "porque": "<qué se ve>"}], "bien": ["<lo que está bien>"]}',
   ].join('\n');
 }
 
@@ -197,15 +201,16 @@ export function mismoAsunto(a: string, b: string): boolean {
   return comunes / Math.min(A.size, B.size) >= 0.6;
 }
 
-export function parseReporte(text: string): { corregir: Hallazgo[]; bien: string[] } {
+export function parseReporte(text: string): { corregir: Hallazgo[]; bien: string[]; zonaOk: boolean } {
   const cleaned = text.trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
   let parsed: unknown;
   try {
     parsed = JSON.parse(cleaned);
   } catch {
-    return { corregir: [], bien: [] };
+    return { corregir: [], bien: [], zonaOk: true };
   }
-  const container = parsed as { corregir?: unknown; bien?: unknown };
+  const container = parsed as { corregir?: unknown; bien?: unknown; zona_ok?: unknown };
+  const zonaOk = container.zona_ok !== false;
   const corregir: Hallazgo[] = [];
   if (Array.isArray(container.corregir)) {
     for (const item of container.corregir) {
@@ -222,7 +227,8 @@ export function parseReporte(text: string): { corregir: Hallazgo[]; bien: string
       if (line.length > 0) bien.push(line);
     }
   }
-  return { corregir: corregir.slice(0, 8), bien: bien.slice(0, 8) };
+  if (!zonaOk) return { corregir: [], bien: [], zonaOk: false };
+  return { corregir: corregir.slice(0, 8), bien: bien.slice(0, 8), zonaOk: true };
 }
 
 /**
@@ -355,10 +361,14 @@ export async function runReporteFoto(
     maxTokens: 1200,
     timeoutMs,
   });
-  const reporte = depurarReporte(parseReporte(findingsResult.text), inventario, options.estricto === true ? 8 : 6);
+  const parsed = parseReporte(findingsResult.text);
+  const reporte = parsed.zonaOk
+    ? depurarReporte(parsed, inventario, options.estricto === true ? 8 : 6)
+    : { corregir: [], bien: [] };
 
   return {
     ...reporte,
+    zonaOk: parsed.zonaOk,
     inventario,
     model: findingsResult.model,
     processingTimeMs: Date.now() - startedAt,

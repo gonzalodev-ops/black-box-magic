@@ -590,7 +590,10 @@ export default function MvpPage() {
               <h2 className="mvp__section">Esto está bien</h2>
               <ul className="mvp__good">
                 {bien.map((item) => (
-                  <li key={`${item.tomaId}-${item.linea}`}>{item.linea}</li>
+                  <li key={`${item.tomaId}-${item.linea}`}>
+                    <span className="mvp__check">✓</span>
+                    <span>{item.linea}</span>
+                  </li>
                 ))}
               </ul>
             </>
@@ -889,6 +892,15 @@ export default function MvpPage() {
         .btn:disabled {
           opacity: 0.6;
           cursor: default;
+        }
+        .mvp__good li {
+          display: flex;
+          align-items: flex-start;
+          gap: 0.5rem;
+        }
+        .mvp__good li .mvp__check {
+          flex: 0 0 auto;
+          margin-top: 0.15rem;
         }
         .mvp__thumb {
           padding: 0;

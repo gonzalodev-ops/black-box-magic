@@ -31,6 +31,8 @@ const MAX_PHOTOS = 5;
 const PAYLOAD_BUDGET = 3_500_000;
 /** Vercel corta la función a los 120 s; se aborta un poco antes para caer al modo de una foto. */
 const VISIT_TIMEOUT_MS = 110_000;
+/** Si decodificar la foto en el teléfono tarda más que esto, se manda el archivo tal cual. */
+const ENCODE_TIMEOUT_MS = 20_000;
 
 interface PreparedPhoto {
   file: File;
@@ -118,6 +120,37 @@ async function fileToResizedBase64(
 
   const resized = canvas.toDataURL('image/jpeg', quality);
   return { base64: resized.split(',')[1], mimeType: 'image/jpeg' };
+}
+
+/** Lee el archivo tal cual, sin pasar por el canvas: respaldo cuando decodificar falla o tarda. */
+function fileToRawBase64(file: File): Promise<{ base64: string; mimeType: string }> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result);
+      const comma = result.indexOf(',');
+      resolve({ base64: comma >= 0 ? result.slice(comma + 1) : result, mimeType: file.type || 'image/jpeg' });
+    };
+    reader.onerror = () => reject(new Error('No se pudo leer la foto'));
+    reader.readAsDataURL(file);
+  });
+}
+
+/** Carrera contra el reloj: si la promesa no contesta a tiempo, se rechaza. */
+function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('timeout')), ms);
+    work.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
 }
 
 /** Suma de los base64 de una visita, en caracteres. */
@@ -258,25 +291,42 @@ export default function MvpPage() {
       const file = files[0];
       setBusy(true);
       setError(null);
+      // La toma cuenta como cargada en cuanto la persona elige la foto: si la
+      // decodificación falla o se queda colgada, la foto no se pierde del recorrido.
+      const previewUrl = URL.createObjectURL(file);
+      const base: Shot = {
+        file,
+        base64: '',
+        mimeType: file.type || 'image/jpeg',
+        previewUrl,
+        toma: toma.id,
+        tomaLabel: toma.label,
+      };
+      setShots((current) => [...current.filter((item) => item.toma !== toma.id), base]);
+      setReportes((current) =>
+        // Si se repite una toma, su reporte viejo se va antes de juzgar la nueva foto.
+        Object.fromEntries(Object.entries(current).filter(([key]) => key !== toma.id)),
+      );
+      setEvalState((current) => ({ ...current, [toma.id]: 'running' }));
+      goNext(index + 1);
       try {
-        const encoded = await fileToResizedBase64(file, VISIT_MAX_EDGE, VISIT_JPEG_QUALITY);
-        const shot: Shot = {
-          file,
-          base64: encoded.base64,
-          mimeType: encoded.mimeType,
-          previewUrl: URL.createObjectURL(file),
-          toma: toma.id,
-          tomaLabel: toma.label,
-        };
-        setShots((current) => [...current.filter((item) => item.toma !== toma.id), shot]);
-        setReportes((current) =>
-          // Si se repite una toma, su reporte viejo se va antes de juzgar la nueva foto.
-          Object.fromEntries(Object.entries(current).filter(([key]) => key !== toma.id)),
+        let encoded: { base64: string; mimeType: string };
+        try {
+          encoded = await withTimeout(
+            fileToResizedBase64(file, VISIT_MAX_EDGE, VISIT_JPEG_QUALITY),
+            ENCODE_TIMEOUT_MS,
+          );
+        } catch {
+          // El teléfono no pudo decodificarla a tiempo: se manda el archivo tal cual.
+          encoded = await fileToRawBase64(file);
+        }
+        setShots((current) =>
+          current.map((item) => (item.previewUrl === previewUrl ? { ...item, ...encoded } : item)),
         );
-        void evaluateShot(toma, shot);
-        goNext(index + 1);
+        void evaluateShot(toma, { ...base, ...encoded });
       } catch {
-        setError('No se pudo preparar esa foto. Intenta con otra.');
+        setEvalState((current) => ({ ...current, [toma.id]: 'error' }));
+        setError(`No se pudo preparar la foto de "${toma.label}". Intenta con otra; la toma quedó marcada.`);
       } finally {
         setBusy(false);
         if (cameraRef.current) cameraRef.current.value = '';
@@ -330,6 +380,17 @@ export default function MvpPage() {
 
   const evaluated = Object.values(evalState).filter((state) => state === 'done').length;
   const running = Object.values(evalState).some((state) => state === 'running');
+  // Reloj visible mientras se evalúa: si tarda, que se vea que sigue trabajando.
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    if (!running) {
+      setElapsed(0);
+      return;
+    }
+    const started = Date.now();
+    const timer = setInterval(() => setElapsed(Math.round((Date.now() - started) / 1000)), 1000);
+    return () => clearInterval(timer);
+  }, [running]);
   const progress = tomas.length > 0 ? Math.round((shots.length / tomas.length) * 100) : 0;
   const currentState = tomas[index] ? evalState[tomas[index].id] : undefined;
 
@@ -441,9 +502,20 @@ export default function MvpPage() {
             className="btn btn--primary mvp__big"
             onClick={startResult}
             disabled={shots.length === 0 || running}
+            aria-busy={running}
           >
-            {running ? 'Evaluando…' : 'Evaluar'}
+            {running
+              ? `Evaluando ${evaluated} de ${shots.length}… ${elapsed} s`
+              : shots.length === 0
+                ? 'Falta cargar fotos'
+                : `Evaluar ${shots.length} foto${shots.length === 1 ? '' : 's'}`}
           </button>
+          {running && (
+            <p className="mvp__detail">
+              Faltan {shots.length - evaluated} toma{shots.length - evaluated === 1 ? '' : 's'} por evaluar. Cada una
+              tarda unos segundos; no cierres esta página.
+            </p>
+          )}
           <ul className="mvp__list">
             {tomas.map((toma, position) => {
               const taken = shots.some((shot) => shot.toma === toma.id);
@@ -475,7 +547,8 @@ export default function MvpPage() {
             <span />
           </div>
           <p className="mvp__detail">
-            {evaluated} de {shots.length} tomas evaluadas. No cierres esta página hasta que salga el resultado.
+            {evaluated} de {shots.length} tomas evaluadas · {elapsed} s. No cierres esta página: el resultado sale solo
+            en cuanto terminen las que faltan.
           </p>
         </section>
       )}

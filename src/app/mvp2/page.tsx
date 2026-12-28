@@ -585,15 +585,15 @@ export default function MvpPage() {
             </ul>
           )}
 
-          <h2 className="mvp__section">Esto está bien</h2>
-          {bien.length === 0 ? (
-            <p className="mvp__none">Ninguna foto dejó una confirmación.</p>
-          ) : (
-            <ul className="mvp__good">
-              {bien.map((item) => (
-                <li key={`${item.tomaId}-${item.linea}`}>{item.linea}</li>
-              ))}
-            </ul>
+          {bien.length > 0 && (
+            <>
+              <h2 className="mvp__section">Esto está bien</h2>
+              <ul className="mvp__good">
+                {bien.map((item) => (
+                  <li key={`${item.tomaId}-${item.linea}`}>{item.linea}</li>
+                ))}
+              </ul>
+            </>
           )}
 
           <button className="btn btn--primary mvp__big" onClick={restart}>
@@ -906,7 +906,7 @@ export default function MvpPage() {
           position: fixed;
           inset: 0;
           z-index: 1000;
-          background: rgba(10, 14, 18, 0.94);
+          background: #0a0e12;
           display: flex;
           flex-direction: column;
           justify-content: center;
@@ -917,7 +917,8 @@ export default function MvpPage() {
           width: min(100%, 560px);
           margin: 0 auto;
           padding: 0.7rem 0.7rem 0.9rem;
-          background: rgba(255, 255, 255, 0.06);
+          background: #171c22;
+          border: 1px solid rgba(255, 255, 255, 0.08);
           border-radius: 16px;
           display: flex;
           flex-direction: column;

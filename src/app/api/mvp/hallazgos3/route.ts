@@ -112,6 +112,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({
       ok: true,
       toma,
+      zona_ok: reporte.zonaOk,
       corregir: reporte.corregir,
       bien: reporte.bien,
       inventario: reporte.inventario,
